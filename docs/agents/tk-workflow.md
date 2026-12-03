@@ -24,7 +24,7 @@
 - format: command · `enforce` (the repo runs it; add the runner's file scope when it is narrower, `· *.{ts,tsx}`) or `advisory` (config only: reported, never blocking, never written) · fix: write modes, run in order on the changed files (the formatter's only when `enforce`) · related tests: takes a file list · `—`: the repo has none
 - typecheck, lint, format, test 는 CI(`.github/workflows/ci.yml`)가 push 와 pull request 마다 돌린다.
 - build 는 CI 가 돌리지 않는다. `pyproject.toml` 의 build backend(`uv_build`)를 `uv build` 로 실행하며, 결과물은 gitignore 된 `dist/` 에 생긴다.
-- related tests: pytest 에 related mode 가 없다. `src/tk_octo/<name>.py` 와 `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고 (`src/tk_octo/_vendor/` 는 `tests/test_vendor.py`), `uv run pytest <test files>` 로 골라 돌린다.
+- related tests: pytest 에 related mode 가 없다. `src/tk_octo/<name>.py` 와 `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고 (`src/tk_octo/_vendor/` 는 `tests/test_vendor.py`, `src/tk_octo/__init__.py` 는 `tests/test_cli.py`), `uv run pytest <test files>` 로 골라 돌린다.
 - 넣은 제3자 소스(`src/tk_octo/_vendor/`)는 lint, format, typecheck 에서 제외한다 (`pyproject.toml`). ruff 는 파일을 직접 지정해도 제외한다 (`force-exclude`). ty 에 파일을 직접 지정할 때는 `uv run ty check --force-exclude <files>` 로 돌려야 제외된다.
 
 ## Language

@@ -24,7 +24,7 @@
 - `ruff format` 은 markdown 문서 안의 python 코드 블록도 검사한다. 문서에 넣은 python 예시도 format 검사를 통과해야 한다.
 - ruff 와 ty 는 `src/tk_octo/_vendor` 를 검사하지 않는다. 넣은 소스는 upstream 의 기준을 따른다. ruff 는 파일을 직접 지정해도 제외하고 (`force-exclude`), ty 는 `--force-exclude` 를 붙여야 제외한다.
 - 테스트는 `tests/` 에 있다. `tests/test_cli.py` 는 설치된 `tk-octo` 를 실제로 실행해 확인한다. 신호와 가상 터미널을 쓰므로 POSIX 에서만 실행된다.
-- `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고, `src/tk_octo/_vendor/` 의 테스트는 `tests/test_vendor.py` 다.
+- `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고, `src/tk_octo/_vendor/` 의 테스트는 `tests/test_vendor.py` 다. `src/tk_octo/__init__.py` 의 `__version__` 은 `tests/test_cli.py` 가 확인한다.
 
 ## CI
 

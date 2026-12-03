@@ -64,8 +64,8 @@ octo 코드는 `tk_octo.ontology` 로만 엔진을 쓴다.
 | 이름 | 하는 일 |
 |---|---|
 | `load_ontology()` | 패키지에 든 정의를 불러온다 |
-| `open_engine(database)` | 그 정의를 따르는 DB 를 열고 엔진을 돌려준다. DB 파일이 없으면 만든다 |
-| `Actor`, `Engine`, `Ontology`, `ActionResult` | 엔진의 타입을 그대로 내보낸 것 |
+| `open_engine(database)` | 그 정의를 따르는 DB 를 열고 엔진을 돌려준다. DB 파일이 없으면 만든다. 다른 정의를 따르는 DB 는 `VersionError` 로 거절하고 다시 닫는다 |
+| `Actor`, `Engine`, `Ontology`, `ActionResult`, `VersionError` | 엔진의 타입을 그대로 내보낸 것 |
 
 ```python
 from tk_octo.ontology import Actor, open_engine
@@ -82,6 +82,7 @@ engine.query("Task")
 engine.store.close()
 ```
 
+- 예시의 결과는 새로 만든 DB 에서 처음 실행했을 때의 값이다. 이미 `Task` 가 있는 DB 에서는 식별자가 이어지고 조회 결과에 앞선 `Task` 도 나온다.
 - object 는 python 객체가 아니라 dict 로 돌아오고, action 은 이름 문자열로 실행한다.
 - `tk-octo` 명령은 ontology 를 쓰지 않는다.
 
@@ -90,6 +91,7 @@ engine.store.close()
 - 정의(`ontology.yaml`)와 데이터는 따로다. object 와 실행 기록은 엔진이 SQLite 파일 하나에 저장한다.
 - 엔진이 table 을 스스로 만든다. migration 파일은 없다.
 - DB 를 둘 위치는 정해지지 않았다. 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
+- 엔진은 DB 경로의 모양으로 backend 를 고른다. 보통의 파일 경로는 SQLite 이고, `*.duckdb` 나 `postgresql://` 주소 같은 경로는 다른 backend 로 간다. `open_engine` 은 이 선택을 바꾸지 않는다. tk-octo 가 확인한 것은 SQLite 파일뿐이다.
 - 엔진은 환경 변수 `NANO_ONTO_GRAPH` 가 있으면 SQLite 옆에 graph 사본을 두려 한다. `open_engine` 은 이를 막지 않는다.
 
 ## 명령줄로 실행하기
@@ -107,6 +109,7 @@ uv run python -m tk_octo._vendor.nano_onto.cli query Task
 uv run python -m tk_octo._vendor.nano_onto.cli audit
 ```
 
+- 명령은 bash, zsh 같은 POSIX shell 기준이다.
 - `validate` 는 정의를 검사하고, `init` 은 DB 를 만들고, `run` 은 action 을 실행하고, `query` 는 object 를 보여 주고, `audit` 는 실행 기록을 보여 준다.
 - 환경 변수 대신 `--schema <파일>` 과 `--db <파일>` 로 줄 수 있다. `--json` 을 붙이면 결과가 JSON 이다.
 - `run` 에는 `--actor` 와 `--role` 이 필요하다. 거절되면 종료 코드가 2 다.
@@ -115,4 +118,5 @@ uv run python -m tk_octo._vendor.nano_onto.cli audit
 ## 테스트
 
 - `tests/test_ontology.py` 가 넣은 엔진을 실제로 실행해 위 동작을 확인한다. 엔진, store, DB 를 흉내 내지 않고 임시 폴더의 SQLite 파일을 쓴다.
+- 테스트마다 환경 변수 `NANO_ONTO_*` 를 지우고 시작한다. 개발자의 shell 에 있는 엔진 설정이 테스트의 결과를 바꾸지 않는다.
 - 정의의 뜻풀이가 영어인지는 글자가 모두 ASCII 인지로 확인한다.

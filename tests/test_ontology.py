@@ -4,9 +4,12 @@ Every test runs the vendored nano-onto engine for real, on a SQLite database in
 a temporary folder. Nothing is mocked.
 """
 
+import gc
 import json
+import os
 import subprocess
 import sys
+import warnings
 from collections.abc import Iterator
 from contextlib import closing
 from importlib import resources
@@ -14,12 +17,31 @@ from pathlib import Path
 
 import pytest
 
-from tk_octo.ontology import Actor, Engine, Ontology, load_ontology, open_engine
+from tk_octo.ontology import (
+    Actor,
+    Engine,
+    Ontology,
+    VersionError,
+    load_ontology,
+    open_engine,
+)
 
 OWNER = Actor("tk", "owner")
 # The engine's command-line module sits beside the module that defines Engine.
 COMMAND_LINE = f"{Engine.__module__.rpartition('.')[0]}.cli"
 TIMEOUT = 10
+
+
+@pytest.fixture(autouse=True)
+def no_engine_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove the engine's own settings from the environment of every test.
+
+    The engine and its command line read ``NANO_ONTO_*`` variables: a graph
+    replica, a default actor, a default database. What a developer exported in
+    their shell must not change what these tests run.
+    """
+    for name in [name for name in os.environ if name.startswith("NANO_ONTO_")]:
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture
@@ -52,12 +74,21 @@ def meanings(ontology: Ontology) -> dict[str, str | None]:
     return found
 
 
-def command_line(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run the engine's command-line module on the tk-octo ontology."""
+def command_line(
+    *args: str, schema: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the engine's command-line module, on the tk-octo ontology by default."""
     definition = resources.files("tk_octo.ontology") / "ontology.yaml"
-    with resources.as_file(definition) as schema:
+    with resources.as_file(definition) as ours:
         return subprocess.run(
-            [sys.executable, "-m", COMMAND_LINE, *args, "--schema", str(schema)],
+            [
+                sys.executable,
+                "-m",
+                COMMAND_LINE,
+                *args,
+                "--schema",
+                str(schema or ours),
+            ],
             capture_output=True,
             encoding="utf-8",
             timeout=TIMEOUT,
@@ -163,6 +194,32 @@ def test_database_is_created_and_can_be_reopened(tmp_path: Path) -> None:
     assert database.is_file()
     assert titles == ["남는 일"]
     assert again.status == "executed"
+
+
+def test_database_of_another_ontology_is_refused_and_closed(tmp_path: Path) -> None:
+    database = tmp_path / "octo.db"
+    definition = resources.files("tk_octo.ontology") / "ontology.yaml"
+    other = tmp_path / "other.yaml"
+    other.write_text(
+        definition.read_text(encoding="utf-8") + "\ndescription: Another ontology.\n",
+        encoding="utf-8",
+    )
+    created = command_line("init", "--db", str(database), schema=other)
+
+    # Python warns when a SQLite connection is dropped without being closed.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        with pytest.raises(VersionError) as refused:
+            open_engine(database)
+        del refused
+        gc.collect()
+
+    assert created.returncode == 0
+    assert [
+        str(warning.message)
+        for warning in caught
+        if issubclass(warning.category, ResourceWarning)
+    ] == []
 
 
 def test_start_task_runs_from_the_engines_command_line(tmp_path: Path) -> None:

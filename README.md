@@ -38,7 +38,7 @@ tk-octo describes what it works with as an ontology: object types, the actions t
 
 The engine that runs the ontology is [nano-onto](https://github.com/JayLZhou/nano-ontology). It is not on PyPI, so its source is kept in this repository under [`src/tk_octo/_vendor/`](src/tk_octo/_vendor/README.md), with a record of the upstream commit it came from and of any change we make to it. nano-onto is MIT licensed. Its license is `src/tk_octo/_vendor/nano_onto.LICENSE`.
 
-The `tk-octo` command does not use the ontology yet. To try it, run the engine's own command line:
+The `tk-octo` command does not use the ontology yet. To try it, run the engine's own command line. The commands are written for a POSIX shell such as bash or zsh:
 
 ```sh
 export NANO_ONTO_SCHEMA=src/tk_octo/ontology/ontology.yaml
@@ -51,7 +51,7 @@ uv run python -m tk_octo._vendor.nano_onto.cli query Task
 uv run python -m tk_octo._vendor.nano_onto.cli audit
 ```
 
-`validate` checks the definition and `init` creates the database. `run` starts a task, `query` lists the tasks, and `audit` shows who ran which action. The database is a SQLite file, so point `NANO_ONTO_DB` at a path outside the repository.
+`validate` checks the definition and `init` creates the database. `run` starts a task, `query` lists the tasks, and `audit` shows who ran which action. The database is a SQLite file, so point `NANO_ONTO_DB` at a path outside the repository. Instead of the two variables, you can pass `--schema FILE` and `--db FILE` as options.
 
 ## Check
 
