@@ -24,7 +24,7 @@ README 뿐인 저장소를, `tk-octo` 를 실행하면 입력한 줄을 그대�
 - 개발용 도구는 `[dependency-groups]` 의 `dev` 에 둔다 — `uv sync` 와 `uv run` 이 기본으로 설치하고, 배포되는 패키지의 의존성에는 들어가지 않는다 — ref: https://docs.astral.sh/uv/concepts/projects/dependencies/
 - 테스트는 pytest 9 를 쓰고 `[tool.pytest]` 에 `strict = true` 와 importlib import mode 를 설정한다 — 새 프로젝트에 권장되는 설정이다 — ref: https://docs.pytest.org/en/stable/explanation/goodpractices.html , https://docs.pytest.org/en/stable/reference/customize.html
 - lint 와 format 은 ruff 하나로 한다. 규칙은 문서의 예시 묶음 `E, F, UP, B, SIM, I` 를 쓴다 — ref: https://docs.astral.sh/ruff/linter/ , https://docs.astral.sh/ruff/formatter/
-- typecheck 는 ty 를 쓴다 — uv, ruff 와 같은 곳에서 만들어 설정 방식과 문서가 한결같다. 2026-12-01 에 1.0.0 이 나왔고 PyPI 에 Production/Stable 로 등록돼 있다. 비용: 1.0 이 나온 지 며칠 되지 않았다. 문제가 생기면 mypy 2.4.1 로 바꾸며, 바꾸는 범위는 dev 의존성 한 줄과 명령 하나다 — ref: https://docs.astral.sh/ty/ , https://pypi.org/project/ty/ , https://mypy.readthedocs.io/en/stable/getting_started.html
+- typecheck 는 ty 를 쓴다 — uv, ruff 와 같은 곳에서 만들어 설정 방식과 문서가 한결같다. 2026-12-01 에 1.0.0 이 나왔고 PyPI 에 Production/Stable 로 등록돼 있다. 설치된 것은 2026-12-03 에 나온 1.1.0 이다 (T2.1). 비용: 1.0 이 나온 지 며칠 되지 않았다. 문제가 생기면 mypy 2.4.1 로 바꾸며, 바꾸는 범위는 dev 의존성 한 줄과 명령 하나다 — ref: https://docs.astral.sh/ty/ , https://pypi.org/project/ty/ , https://mypy.readthedocs.io/en/stable/getting_started.html
 - license 는 `license = "MIT"` (SPDX 표기) 와 `license-files` 로 적는다. 표 형태의 옛 표기는 deprecated 다 — ref: https://packaging.python.org/en/latest/guides/writing-pyproject-toml/
 - CI 는 GitHub Actions 에서 `astral-sh/setup-uv` 로 uv 를 설치하고 `uv sync --locked` 뒤 로컬과 같은 네 명령을 돌린다. action 은 commit SHA 로 고정하고 권한은 `contents: read` 만 준다 — ref: https://docs.astral.sh/uv/guides/integration/github/ , https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions
 - `uv.lock` 을 저장소에 넣는다 — CI 의 `--locked` 는 lock 파일이 바뀌지 않음을 확인하는 옵션이라 파일이 저장소에 있어야 한다 (`uv sync --help`).
@@ -141,8 +141,13 @@ Behaviour checks:
 - 2026-12-03 · 문서 (사용자 요청) → `README.md`(영어)와 `README.ko.md`(한국어)를 모두 간단히 새로 쓰고, `README.ko.md` 의 기존 초안은 버린다 · 이후 작업하면서 내용을 더한다. Q3 가운데 `README.ko.md` 를 건드리지 않는다는 부분만 바뀐다
 - 2026-12-03 · `uv init` 의 옵션 (T1.2) → `--vcs none` 과 `--author-from none` 을 빼고 `uv init --name tk-octo --python 3.13` 으로 만든다 · 이미 git 저장소 안이라 `--vcs none` 은 있든 없든 결과가 같다. `authors` 는 사용자가 도구 기본값대로 넣기로 했다
 - 2026-12-03 · 한글 지우기 (T1.7 에서 발견) → `echo` 가 표준 라이브러리 `readline` 을 불러온다 · 사용자가 직접 실행해 화면이 어긋남을 확인했고, 가상 터미널 재현에서 터미널 설정에 따라 프로그램이 죽는 것도 확인했다. 외부 의존성은 늘지 않는다
+- 2026-12-03 · 진행 방식 (T2.3 부터) → 남은 task 는 멈추지 않고 한 번에 진행한다 · 사용자 요청. Q2 의 "task 하나마다 멈춘다" 를 대체한다. commit 과 push 는 여전히 따로 허락받는다
+- 2026-12-03 · CI action 버전 → `actions/checkout` v7.0.1, `astral-sh/setup-uv` v10.4.2 (각각 `gh api` 로 확인한 최신 release 와 그 commit SHA) · `v10.4.2` 에 uv 0.13.12 의 checksum 이 들어 있다
+- 2026-12-03 · CI workflow 에 plan 에 없던 두 줄 추가 → `timeout-minutes: 10`, checkout 의 `persist-credentials: false` · 테스트가 멈추면 10분에 끝나게 하고, token 을 작업 폴더에 남기지 않는다. 구조는 바꾸지 않는다
 
 ## Discovered
 
+- NOTICED, NOT TOUCHED: 한글 지우기 동작과 그 테스트는 `readline` 이 editline 인 Python (Homebrew, uv 관리) 에서만 확인했다. GNU readline 으로 만든 Python (Linux 배포판의 python 등) 에서는 확인하지 못했다 · `src/tk_octo/cli.py` 의 `echo`, `tests/test_cli.py` 의 `test_erasing_a_wide_character_keeps_the_line_intact` · follow-up: 그런 환경에서 `uv run pytest` 를 한 번 돌려 본다 (Docker 의 `python:3.13` image 등)
+- NOTICED, NOT TOUCHED: 신호와 가상 터미널을 쓰는 테스트는 POSIX 전용이라 Windows 에서는 `tests/test_cli.py` 의 import 부터 실패한다. CI 는 `ubuntu-latest` 하나만 돈다 · follow-up: Windows 를 지원 범위에 넣을 때 테스트를 나누고 CI 에 OS matrix 를 더한다
 - follow-up: 지원 범위를 넓힐 때 CI 에 python 버전 matrix (3.13 과 최신) 를 추가한다.
 - follow-up: `tk-check` 가 검사 명령을 설정에서 읽도록, Slice 2 가 끝난 뒤 `/tk-setup` 으로 `docs/agents/tk-workflow.md` 를 만든다 (검사 명령, module 표의 `CORE`).
