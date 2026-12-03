@@ -9,7 +9,9 @@ authors = [
     { name = "tkhwang", email = "tkhwang@gmail.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "pyyaml>=6.0",
+]
 
 [project.scripts]
 tk-octo = "tk_octo.cli:main"
@@ -30,5 +32,14 @@ strict = true
 addopts = ["--import-mode=importlib"]
 testpaths = ["tests"]
 
+[tool.ruff]
+# Vendored third-party code keeps its upstream style. force-exclude applies the
+# exclusion to files passed on the command line as well.
+extend-exclude = ["src/tk_octo/_vendor"]
+force-exclude = true
+
 [tool.ruff.lint]
 select = ["E", "F", "UP", "B", "SIM", "I"]
+
+[tool.ty.src]
+exclude = ["src/tk_octo/_vendor"]
