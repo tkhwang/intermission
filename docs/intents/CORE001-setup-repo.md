@@ -1,9 +1,11 @@
 ---
+id: CORE001
+slug: setup-repo
 module: CORE
 created: 2026-12-03T09:50:30.000Z
-updated: 2026-12-03T11:24:21.000Z
+updated: 2026-12-03T12:22:35.000Z
 ---
-# 저장소 뼈대 세우기
+# CORE001 · 저장소 뼈대 세우기
 
 ## Background
 
@@ -102,3 +104,49 @@ _None._
 - 2026-12-03 · 요구사항 추가 → 일반 tool 로 만들고 tk skills 등 개인 저장소와 tightly coupled 되지 않게 한다 · 사용자 요청. 뼈대에 해당하는 부분은 R7 로 넣고, 유저의 planning, implementation, verification 방식에 맞추는 일은 follow-up intent 로 나눴다
 - 2026-12-03 · 범위 변경 → 인자 없이 실행하면 입력한 줄을 그대로 되돌려 보여 주고 Ctrl+D 나 Ctrl+C 로 끝내는 것까지 넣는다. 버전은 `tk-octo --version` 으로 본다 · 사용자 요청 (구현을 시작한 뒤). LLM 은 붙이지 않고 TUI 를 rich 하게 만드는 일은 follow-up intent 로 분리한다. Q1 의 "빈 프로젝트까지" 를 대체하며, R2 를 고치고 R8 을 더했다
 - 2026-12-03 · 문서 → `README.md`(영어)와 `README.ko.md`(한국어)를 아주 간단히 쓴다. `README.ko.md` 의 기존 초안은 버린다 · 사용자 요청. 이후 작업하면서 내용을 더한다. R6 를 고쳤다
+
+## Outcome
+
+- 2026-12-03 · Go with follow-ups
+
+만든 것:
+
+- R1 · uv 로 관리하는 python 3.13 패키지다. 배포 이름은 `tk-octo`, import 이름은 `tk_octo` 이고 실행 의존성은 없다.
+- R2 · `tk-octo --version` 이 `tk-octo 0.1.0` 한 줄을 출력한다. 실행 명령은 `tk-octo` 하나다.
+- R3 · `uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, `uv run ty check` 가 각각 통과한다. 테스트는 13개다.
+- R4 · push 와 pull request 마다 GitHub Actions 가 같은 네 검사를 돌린다.
+- R5 · MIT `LICENSE` 가 있고 패키지 정보의 license 도 MIT 다.
+- R6 · `README.md`(영어)와 `README.ko.md`(한국어)에 설치, 실행, 검사 명령이 같은 내용으로 있다.
+- R7 · 의존성, 코드, 설정에 작성자 개인의 저장소 이름과 경로가 없다. 깨끗한 CI 환경에서 설치, 실행, 검사가 통과한다.
+- R8 · 인자 없이 실행하면 입력한 줄을 그대로 되돌리고 Ctrl+D 나 Ctrl+C 로 종료 코드 0 으로 끝난다. 한글처럼 폭이 넓은 글자를 지워도 줄이 깨지지 않는다.
+
+검증:
+
+- run: 2026-12-03 21:19 · mode: fix · stale: no · audit: self (peer 없음)
+- tasks 17/17 done · R-ids 8/8 complete · tests 12 sound, 1 weak, 0 hollow · Quality bar 25/25 met
+- 네 검사와 `uv build` 가 통과했다. GitHub 에서 branch 를 새로 받아 README 의 명령만으로 설치, echo, `--version`, 네 검사를 재현했다.
+- CI run 47103265183 (push, `35c6ee4`) 이 success 다: `ubuntu-26.04`, Python 3.13.18, 13 passed.
+- 사용자가 터미널에서 직접 실행해 echo, 끝내는 키, 한글 지우기를 확인했다. `readline` 을 넣은 뒤의 Ctrl+D 와 Ctrl+C 는 가상 터미널에서 확인했다.
+
+메모 (막지 않음):
+
+- 한글 지우기 테스트 두 경우 가운데 하나는 `readline` 없이도 통과한다. 화면에 글자 반쪽이 남는지는 어느 테스트도 직접 보지 않고, `readline` 이 빠지는 것은 다른 한 경우가 잡는다.
+- "readline 을 불러올 수 없는 환경" 테스트는 준비한 조건이 실제로 걸렸는지 스스로 확인하지 않는다.
+- "`tk_octo.cli` 를 import 하는 것만으로는 `readline` 을 불러오지 않는다" 를 지키는 테스트가 없다. 명령으로 확인했다.
+- pull request 로 시작한 CI 실행은 아직 없다.
+- README 의 `git clone` 줄은 기본 branch 를 받으므로, 이 변경이 기본 branch 에 들어간 뒤에 README 그대로 된다.
+
+한계:
+
+- GNU readline 으로 만든 Python 에서는 한글 지우기를 확인하지 못했다. 확인한 것은 editline 을 쓰는 Python 이다.
+- 테스트는 POSIX 전용이라 Windows 에서는 실행되지 않는다. CI 는 `ubuntu-latest` 하나만 돈다.
+
+Follow-ups:
+
+- 지원 범위를 넓힐 때 CI 에 python 버전 matrix 와 OS matrix 를 더한다.
+- GNU readline 환경에서 `uv run pytest` 를 한 번 돌려 본다.
+- `/tk-setup` 으로 `docs/agents/tk-workflow.md` 를 만들어 검사 명령과 module 표를 기록한다.
+- follow-up intent: 대화 창을 TUI 로 rich 하게 만든다.
+- follow-up intent: ontology 를 연결하고 첫 action 을 실행한다.
+- follow-up intent: LLM 을 호출하는 agent loop 를 붙인다.
+- follow-up intent: 유저가 쓰는 planning, implementation, verification 방식에 맞춰 그 진행 상태를 읽고 이용한다.
