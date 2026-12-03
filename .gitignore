@@ -1,0 +1,15 @@
+# Virtual environment (created by uv)
+.venv/
+
+# Python bytecode cache
+__pycache__/
+
+# Build output
+dist/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
