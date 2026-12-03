@@ -1,0 +1,118 @@
+# ontology 정의
+
+ontology 는 무엇이 있고(object) 무엇을 할 수 있는지(action), 누가 할 수 있는지(role)를 적은 것이다.
+
+## 정의 파일
+
+- 정의는 `src/tk_octo/ontology/ontology.yaml` 파일 하나다. 이름은 `octo`, 버전은 `0.1.0` 이다.
+- 엔진이 이 파일을 읽어 그대로 실행한다. object 나 action 을 python class 나 함수로 따로 만들지 않는다.
+- 이름의 뜻은 정의의 `label` 과 `description` 이 원본이고 영어로 쓴다 (원칙 1). 엔진이 이 글을 agent 가 읽는 설명으로 그대로 내보낸다.
+- 아래의 한국어 풀이는 설명이다. 정의와 다르면 정의가 맞다.
+- 파일은 패키지 안에 있어 배포 패키지에도 들어간다.
+
+## role
+
+| 이름 | label | 풀이 |
+|---|---|---|
+| `owner` | Owner | action 과 그 결과를 책임지는 사람 |
+
+## object
+
+### `Task`
+
+owner 한 사람이 책임지는 일 하나다.
+
+| property | type | 필수 | 풀이 |
+|---|---|---|---|
+| `task_id` | string | 예 | 식별자. task 를 시작할 때 엔진이 붙인다 (`T-0001`, `T-0002`, …) |
+| `title` | string | 예 | 무엇에 관한 일인지 |
+| `status` | string | 아니오 | 일이 어디까지 왔는지. 값은 `open` 하나이고 기본값이다. 시작한 task 는 `open` 이다 |
+| `owner` | string | 예 | 이 task 를 책임지는 사람 |
+
+link 는 없다.
+
+## action
+
+### `start_task`
+
+새 일을 등록하고 시작한다. 실행한 사람이 그 task 의 owner 가 된다.
+
+- 실행할 수 있는 role: `owner`
+- parameter: `title` (string). 무엇에 관한 일인지.
+- 결과: `Task` 하나를 만든다. `title` 은 준 값, `owner` 는 실행한 actor 의 id, `status` 는 `open` 이다.
+
+| 실행 | 결과 | `Task` |
+|---|---|---|
+| `owner` 가 `title` 을 주고 실행 | `executed`, 만든 task 의 식별자를 돌려준다 | 하나 생긴다 |
+| 선언하지 않은 role 로 실행 | `denied` (`unknown role '<role>'; this ontology defines: owner`) | 생기지 않는다 |
+| `title` 없이, 또는 빈 문자열로 실행 | `invalid` (`missing required parameter 'title'`) | 생기지 않는다 |
+
+- 같은 `title` 로 두 번 실행하면 식별자가 다른 `Task` 가 둘 생긴다.
+- 한글 `title` 은 그대로 저장된다.
+- 공백만 있는 `title` 은 거절되지 않고 `Task` 가 만들어진다.
+
+## 실행 기록
+
+- 성공한 실행과 거절된 실행이 모두 기록에 남는다.
+- 기록 한 줄에서 누가(`actor`), 어떤 role 로(`role`), 어떤 action 을(`action`) 실행했고 결과가 무엇인지(`outcome`: `executed`, `denied`, `invalid`) 읽는다.
+- 실행 기록이 곧 domain event 다 (원칙 5).
+
+## 코드에서 쓰기
+
+octo 코드는 `tk_octo.ontology` 로만 엔진을 쓴다.
+
+| 이름 | 하는 일 |
+|---|---|
+| `load_ontology()` | 패키지에 든 정의를 불러온다 |
+| `open_engine(database)` | 그 정의를 따르는 DB 를 열고 엔진을 돌려준다. DB 파일이 없으면 만든다 |
+| `Actor`, `Engine`, `Ontology`, `ActionResult` | 엔진의 타입을 그대로 내보낸 것 |
+
+```python
+from tk_octo.ontology import Actor, open_engine
+
+engine = open_engine("octo.db")
+owner = Actor("tk", "owner")
+result = engine.execute("start_task", {"title": "ontology 연결하기"}, owner)
+
+result.status  # "executed"
+result.created["task"]  # "T-0001"
+engine.query("Task")
+# [{"task_id": "T-0001", "title": "ontology 연결하기",
+#   "status": "open", "owner": "tk"}]
+engine.store.close()
+```
+
+- object 는 python 객체가 아니라 dict 로 돌아오고, action 은 이름 문자열로 실행한다.
+- `tk-octo` 명령은 ontology 를 쓰지 않는다.
+
+## 데이터
+
+- 정의(`ontology.yaml`)와 데이터는 따로다. object 와 실행 기록은 엔진이 SQLite 파일 하나에 저장한다.
+- 엔진이 table 을 스스로 만든다. migration 파일은 없다.
+- DB 를 둘 위치는 정해지지 않았다. 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
+- 엔진은 환경 변수 `NANO_ONTO_GRAPH` 가 있으면 SQLite 옆에 graph 사본을 두려 한다. `open_engine` 은 이를 막지 않는다.
+
+## 명령줄로 실행하기
+
+엔진의 명령줄 모듈로 정의를 직접 실행해 볼 수 있다. 실행 명령으로 등록되어 있지는 않다.
+
+```sh
+export NANO_ONTO_SCHEMA=src/tk_octo/ontology/ontology.yaml
+export NANO_ONTO_DB=/tmp/octo.db
+
+uv run python -m tk_octo._vendor.nano_onto.cli validate
+uv run python -m tk_octo._vendor.nano_onto.cli init
+uv run python -m tk_octo._vendor.nano_onto.cli run start_task -p "title=Read the nano-onto source" --actor me --role owner
+uv run python -m tk_octo._vendor.nano_onto.cli query Task
+uv run python -m tk_octo._vendor.nano_onto.cli audit
+```
+
+- `validate` 는 정의를 검사하고, `init` 은 DB 를 만들고, `run` 은 action 을 실행하고, `query` 는 object 를 보여 주고, `audit` 는 실행 기록을 보여 준다.
+- 환경 변수 대신 `--schema <파일>` 과 `--db <파일>` 로 줄 수 있다. `--json` 을 붙이면 결과가 JSON 이다.
+- `run` 에는 `--actor` 와 `--role` 이 필요하다. 거절되면 종료 코드가 2 다.
+- 같은 명령이 `README.md` 와 `README.ko.md` 에 있다.
+
+## 테스트
+
+- `tests/test_ontology.py` 가 넣은 엔진을 실제로 실행해 위 동작을 확인한다. 엔진, store, DB 를 흉내 내지 않고 임시 폴더의 SQLite 파일을 쓴다.
+- 정의의 뜻풀이가 영어인지는 글자가 모두 ASCII 인지로 확인한다.
