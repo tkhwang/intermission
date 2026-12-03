@@ -16,6 +16,7 @@
 |------|------|----------------|
 | CORE | 프로젝트 기반 (패키지 구성, 실행 명령, 검사, CI) | `pyproject.toml`, `src/tk_octo/__init__.py`, `src/tk_octo/cli.py`, `tests/test_cli.py`, `.github/workflows/` |
 | ONTO | ontology (넣은 엔진, 정의, 원칙) | `src/tk_octo/_vendor/`, `src/tk_octo/ontology/`, `tests/test_vendor.py`, `tests/test_ontology.py` |
+| WORK | 작업 시작 (herdr, workbranch, coding agent 연동) | plan 에서 정한다 |
 
 ## Verify
 | package | typecheck | lint | format | test | build | fix | related tests |
