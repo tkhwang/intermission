@@ -42,9 +42,10 @@ def open_engine(database: str | Path) -> Engine:
     tables, when it does not exist yet. A database that follows another ontology
     is refused with ``VersionError`` and closed again.
 
-    The engine picks its backend from the path and from ``NANO_ONTO_GRAPH``, and
-    this function does not override that choice: a path such as ``octo.duckdb``
-    or a ``postgresql://`` URL does not open a SQLite file.
+    The engine picks its backend from the path, and ``NANO_ONTO_GRAPH`` adds a
+    graph replica beside that backend. This function overrides neither: a path
+    such as ``octo.duckdb`` or a ``postgresql://`` URL does not open a SQLite
+    file.
     """
     ontology = load_ontology()
     store = open_store(str(database), ontology)

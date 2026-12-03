@@ -64,7 +64,7 @@ octo 코드는 `tk_octo.ontology` 로만 엔진을 쓴다.
 | 이름 | 하는 일 |
 |---|---|
 | `load_ontology()` | 패키지에 든 정의를 불러온다 |
-| `open_engine(database)` | 그 정의를 따르는 DB 를 열고 엔진을 돌려준다. DB 파일이 없으면 만든다. 다른 정의를 따르는 DB 는 `VersionError` 로 거절하고 다시 닫는다 |
+| `open_engine(database)` | 그 정의를 따르는 DB 를 열고 엔진을 돌려준다. DB 파일이 없으면 만든다. 다른 정의를 따르는 DB 는 `VersionError` 로 거절하고 다시 닫는다 (아래 "정의를 고쳤을 때") |
 | `Actor`, `Engine`, `Ontology`, `ActionResult`, `VersionError` | 엔진의 타입을 그대로 내보낸 것 |
 
 ```python
@@ -92,7 +92,7 @@ engine.store.close()
 - 엔진이 table 을 스스로 만든다. migration 파일은 없다.
 - DB 를 둘 위치는 정해지지 않았다. 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
 - 엔진은 DB 경로의 모양으로 backend 를 고른다. 보통의 파일 경로는 SQLite 이고, `*.duckdb` 나 `postgresql://` 주소 같은 경로는 다른 backend 로 간다. `open_engine` 은 이 선택을 바꾸지 않는다. tk-octo 가 확인한 것은 SQLite 파일뿐이다.
-- 엔진은 환경 변수 `NANO_ONTO_GRAPH` 가 있으면 SQLite 옆에 graph 사본을 두려 한다. `open_engine` 은 이를 막지 않는다.
+- 환경 변수 `NANO_ONTO_GRAPH` 는 backend 를 바꾸지 않는다. 값이 있으면 엔진은 경로로 고른 backend 를 그대로 쓰고, 그 옆에 graph 사본(LadybugDB)을 하나 더 두려 한다. `open_engine` 은 이를 막지 않는다. graph 용 패키지는 설치하지 않으므로 (`docs/specs/onto/engine.md`) 이 변수가 있으면 DB 를 열지 못한다.
 
 ## 명령줄로 실행하기
 
@@ -115,8 +115,23 @@ uv run python -m tk_octo._vendor.nano_onto.cli audit
 - `run` 에는 `--actor` 와 `--role` 이 필요하다. 거절되면 종료 코드가 2 다.
 - 같은 명령이 `README.md` 와 `README.ko.md` 에 있다.
 
+## 정의를 고쳤을 때
+
+- 엔진은 DB 를 처음 열 때 그때의 정의를 DB 에 기록한다. 그 뒤로는 엔진을 열 때와 action 을 실행하거나 object 를 조회할 때마다 DB 에 기록된 정의와 지금의 정의를 비교하고, 내용이 다르면 `VersionError` 로 거절한다.
+- `label` 이나 `description` 의 글만 고쳐도 내용이 다른 것이다. `version` 이 같아도 거절된다. 주석과 `x-` 로 시작하는 key 는 비교하지 않는다.
+- 이미 있는 DB 를 고친 정의에 맞추는 것은 엔진의 `migrate` 명령이다. 정의와 DB 는 위와 같은 환경 변수나 옵션으로 준다.
+
+  ```sh
+  uv run python -m tk_octo._vendor.nano_onto.cli migrate --dry-run
+  uv run python -m tk_octo._vendor.nano_onto.cli migrate
+  ```
+
+- `--dry-run` 을 붙이면 달라진 곳만 보여 주고 적용하지 않는다. 적용하면 DB 가 고친 정의를 따르고, 고치기 전의 정의는 그 DB 에서 거절된다.
+- `label` 이나 `description` 만 고친 경우에는 있던 object 가 그대로 남는다.
+
 ## 테스트
 
 - `tests/test_ontology.py` 가 넣은 엔진을 실제로 실행해 위 동작을 확인한다. 엔진, store, DB 를 흉내 내지 않고 임시 폴더의 SQLite 파일을 쓴다.
+- 정의가 다른 DB 를 `open_engine` 이 거절하는 것까지 확인한다. 엔진의 `migrate` 명령은 테스트하지 않는다.
 - 테스트마다 환경 변수 `NANO_ONTO_*` 를 지우고 시작한다. 개발자의 shell 에 있는 엔진 설정이 테스트의 결과를 바꾸지 않는다.
 - 정의의 뜻풀이가 영어인지는 글자가 모두 ASCII 인지로 확인한다.
