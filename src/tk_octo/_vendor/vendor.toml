@@ -1,0 +1,36 @@
+# Third-party code vendored into tk-octo. README.md in this folder has the rules,
+# and tests/test_vendor.py checks the vendored files against this record.
+
+[nano_onto]
+upstream = "https://github.com/JayLZhou/nano-ontology"
+commit = "1a9e6fd40b69ed61c4c2efce8dca94afac0d377c"
+version = "0.2.0"
+fetched = 2026-12-03
+tag = "vendor/nano-onto/1a9e6fd"
+license = "nano_onto.LICENSE"
+license_blob = "746dd2ac83622a7f4e75d4ecd0bf1d2d890066c6"
+
+# Git blob id of every upstream file: what `git ls-tree -r <commit> nano_onto`
+# prints in the upstream repository.
+[nano_onto.files]
+"__init__.py" = "91441589a353bcc5b75b5d7e464fe789d3c90fd6"
+"causal.py" = "ea7e3305dcb8db166a5f1e2236f89d6502af1300"
+"cli.py" = "e1502b202209e4423f78d4e777628307db68d1fb"
+"compile.py" = "be816820ccaff5ca6a3cdde209d4631ea7b7b7fe"
+"console.html" = "90dc630c2738f6b1d97c54c295958ff943002c0e"
+"console.py" = "8323fafb05e873994f6bd9b28018e8364d499447"
+"engine.py" = "5c9f4cf3401e814bd8e250cc0deaeede90e0a9f1"
+"expr.py" = "927b6b9ef8f324eb830ec5816bafe67c6188ffe3"
+"http_server.py" = "8f6a955bf96beb8db6eb0600432c176317969a49"
+"ladybug_graph.py" = "66963d06ec0057901f4e37ef4ebeeaa278a3ed51"
+"ladybug_store.py" = "7b346680cc883f27c2c15e94cda19e44e99dcd9e"
+"mcp_server.py" = "f2fdfc536f0f32082ee041bc93dca97f7a12c34f"
+"migrate.py" = "54f3bcc0a7a067eb04731306838f510be2e764e9"
+"schema.py" = "1cc80e104f419dd6d7e85b07be349cf886b81863"
+"store.py" = "43556a315694c9c87b39f8f8e4c1d8ada36c62b0"
+"tables.py" = "e8772b2b131a36fafac20a1488833a1674d34cf7"
+"webhooks.py" = "3cf145db983b0dff46bf38e72db524f9aea043e0"
+
+# Files we changed after vendoring, as `"<file>" = "<reason>"`. Empty means the
+# vendored code is unmodified.
+[nano_onto.changes]

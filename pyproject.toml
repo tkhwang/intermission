@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Office of the CTO: an agent for software developers."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/tk_octo/_vendor/nano_onto.LICENSE"]
 authors = [
     { name = "tkhwang", email = "tkhwang@gmail.com" }
 ]
