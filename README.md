@@ -24,7 +24,7 @@ uv sync
 uv run tk-octo
 ```
 
-Type a line and it is printed back. Press Ctrl+D or Ctrl+C to exit.
+Type a line and it is printed back. Press Ctrl+D or Ctrl+C to exit. On Windows, press Ctrl+Z then Enter instead of Ctrl+D.
 
 To see the version:
 
@@ -40,3 +40,5 @@ uv run ruff check
 uv run ruff format --check
 uv run ty check
 ```
+
+The tests run only on POSIX systems such as macOS and Linux.

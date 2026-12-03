@@ -24,7 +24,7 @@ uv sync
 uv run tk-octo
 ```
 
-한 줄을 입력하면 그대로 다시 출력합니다. Ctrl+D 나 Ctrl+C 로 끝냅니다.
+한 줄을 입력하면 그대로 다시 출력합니다. Ctrl+D 나 Ctrl+C 로 끝냅니다. Windows 에서는 Ctrl+D 대신 Ctrl+Z 를 누른 뒤 Enter 를 누릅니다.
 
 버전을 보려면:
 
@@ -40,3 +40,5 @@ uv run ruff check
 uv run ruff format --check
 uv run ty check
 ```
+
+테스트는 macOS, Linux 같은 POSIX 환경에서만 실행됩니다.

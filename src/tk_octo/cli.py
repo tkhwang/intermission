@@ -25,7 +25,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the tk-octo command and return its exit code."""
     parser = argparse.ArgumentParser(
         prog="tk-octo",
-        description="Echo each line you type. Press Ctrl+D or Ctrl+C to exit.",
+        description=(
+            "Echo each line you type. "
+            "Press Ctrl+D (on Windows, Ctrl+Z then Enter) or Ctrl+C to exit."
+        ),
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"

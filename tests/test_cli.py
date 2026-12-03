@@ -53,7 +53,7 @@ def echoed(*lines: str) -> str:
 
 
 def read_chunk(fd: int, deadline: float) -> bytes:
-    """Read what a pseudo-terminal shows next: empty once it closed or time is up."""
+    """Read the next output of a command: empty once it closed or time is up."""
     remaining = deadline - time.monotonic()
     if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
         return b""
@@ -64,13 +64,13 @@ def read_chunk(fd: int, deadline: float) -> bytes:
 
 
 def read_until(fd: int, marker: bytes) -> bytes:
-    """Read from a pseudo-terminal until ``marker`` has appeared in its output."""
+    """Read the output of a command until ``marker`` has appeared in it."""
     output = b""
     deadline = time.monotonic() + TIMEOUT
     while marker not in output:
         chunk = read_chunk(fd, deadline)
         if not chunk:
-            pytest.fail(f"{marker!r} did not appear; the terminal showed {output!r}")
+            pytest.fail(f"{marker!r} did not appear; the output was {output!r}")
         output += chunk
     return output
 
@@ -115,6 +115,7 @@ def test_help_names_the_exit_keys() -> None:
     result = run("--help")
 
     assert "Ctrl+D" in result.stdout
+    assert "Ctrl+Z" in result.stdout
     assert "Ctrl+C" in result.stdout
     assert result.stderr == ""
     assert result.returncode == 0
@@ -153,11 +154,15 @@ def test_ctrl_c_exits_cleanly() -> None:
         encoding="utf-8",
     ) as process:
         assert process.stdout is not None
-        # Seeing the prompt means the command is waiting for input.
-        assert process.stdout.read(len(PROMPT)) == PROMPT
-        process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=TIMEOUT)
+        try:
+            # Seeing the prompt means the command is waiting for input.
+            prompt = read_until(process.stdout.fileno(), PROMPT.encode())
+            process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=TIMEOUT)
+        finally:
+            process.kill()
 
+    assert prompt == PROMPT.encode()
     assert stdout == "\n"
     assert stderr == ""
     assert process.returncode == 0
