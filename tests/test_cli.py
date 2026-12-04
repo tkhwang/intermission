@@ -15,10 +15,14 @@ import termios
 import time
 import tomllib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 import tk_octo
+
+if TYPE_CHECKING:
+    from tests.conftest import Sandbox
 
 PROJECT = tomllib.loads(
     (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
@@ -43,13 +47,25 @@ def run(
     )
 
 
-def echoed(*lines: str) -> str:
-    """Return what tk-octo prints when it is given these input lines.
+def answers(stdout: str) -> list[str]:
+    """Split what tk-octo printed into what it printed after each prompt.
 
-    It shows a prompt and prints each line back. When the input ends it is
-    waiting at one more prompt, and it moves to a new line before exiting.
+    When the input ends tk-octo is waiting at one more prompt, and it moves to a
+    new line before exiting: the last item is that newline.
     """
-    return "".join(f"{PROMPT}{line}\n" for line in lines) + f"{PROMPT}\n"
+    before, *after = stdout.split(PROMPT)
+    assert before == ""
+    return after
+
+
+def assert_is_a_hint(printed: str, quoted: str) -> None:
+    """Check a hint: one line with the text it answers, the command, the exit keys."""
+    assert printed.endswith("\n")
+    assert printed.count("\n") == 1
+    assert f'"{quoted}"' in printed
+    assert "/start-task" in printed
+    assert "Ctrl+D" in printed
+    assert "Ctrl+C" in printed
 
 
 def read_chunk(fd: int, deadline: float) -> bytes:
@@ -111,9 +127,10 @@ def test_unknown_argument_is_rejected() -> None:
     assert result.returncode == 2
 
 
-def test_help_names_the_exit_keys() -> None:
+def test_help_names_the_command_and_the_exit_keys() -> None:
     result = run("--help")
 
+    assert "/start-task" in result.stdout
     assert "Ctrl+D" in result.stdout
     assert "Ctrl+Z" in result.stdout
     assert "Ctrl+C" in result.stdout
@@ -122,27 +139,100 @@ def test_help_names_the_exit_keys() -> None:
 
 
 @pytest.mark.parametrize(
-    "lines",
+    ("message", "quoted"),
     [
-        pytest.param([], id="no-input"),
-        pytest.param(["hello", "안녕"], id="ascii-and-korean"),
-        pytest.param(["", "  a  ", "exit"], id="blank-spaces-and-a-command-word"),
+        pytest.param("hello", "hello", id="ascii"),
+        pytest.param("안녕", "안녕", id="korean"),
+        pytest.param("  two words  ", "two words", id="surrounding-spaces"),
+        pytest.param("start-task", "start-task", id="command-without-a-slash"),
+        pytest.param("/foo", "/foo", id="unknown-command"),
+        pytest.param("/foo bar", "/foo", id="unknown-command-with-text"),
+        pytest.param("/Start-Task", "/Start-Task", id="command-in-another-case"),
     ],
 )
-def test_echoes_each_line_unchanged(lines: list[str]) -> None:
-    result = run(stdin="".join(f"{line}\n" for line in lines))
+def test_message_that_is_not_a_command_gets_one_hint_line(
+    message: str, quoted: str
+) -> None:
+    result = run(stdin=f"{message}\n")
 
-    assert result.stdout == echoed(*lines)
+    hint, end = answers(result.stdout)
+    assert_is_a_hint(hint, quoted)
+    assert end == "\n"
     assert result.stderr == ""
     assert result.returncode == 0
 
 
-def test_echoes_a_last_line_that_has_no_newline() -> None:
+def test_blank_lines_print_nothing() -> None:
+    result = run(stdin="\n   \n\t\n")
+
+    assert answers(result.stdout) == ["", "", "", "\n"]
+    assert result.stderr == ""
+    assert result.returncode == 0
+
+
+def test_end_of_input_exits_cleanly() -> None:
+    result = run(stdin="")
+
+    assert result.stdout == f"{PROMPT}\n"
+    assert result.stderr == ""
+    assert result.returncode == 0
+
+
+def test_last_line_without_a_newline_is_answered() -> None:
     result = run(stdin="abc")
 
-    assert result.stdout == echoed("abc")
+    hint, end = answers(result.stdout)
+    assert_is_a_hint(hint, "abc")
+    assert end == "\n"
     assert result.stderr == ""
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("installed", "in_pane", "reason"),
+    [
+        pytest.param([], True, "herdr is not installed", id="no-herdr"),
+        pytest.param(["herdr", "workbranch"], False, "herdr pane", id="no-pane"),
+        pytest.param(
+            ["herdr"], True, "workbranch is not installed", id="no-workbranch"
+        ),
+    ],
+)
+def test_start_task_says_why_it_cannot_start_and_changes_nothing(
+    sandbox: "Sandbox", installed: list[str], in_pane: bool, reason: str
+) -> None:
+    sandbox.install(*installed)
+    env = sandbox.env | ({"HERDR_ENV": "1"} if in_pane else {})
+
+    result = run(stdin="/start-task fix the login bug\nhello\n", env=env)
+
+    stopped, hint, end = answers(result.stdout)
+    assert reason in stopped
+    assert stopped.count("\n") == 1
+    assert_is_a_hint(hint, "hello")
+    assert end == "\n"
+    assert result.stderr == ""
+    assert result.returncode == 0
+    assert sandbox.calls() == []
+    assert sandbox.created() == []
+
+
+@pytest.mark.parametrize(
+    ("args", "stdin"),
+    [
+        pytest.param(["--version"], "", id="version"),
+        pytest.param(["--help"], "", id="help"),
+        pytest.param([], "hello\n/foo\n", id="hints"),
+    ],
+)
+def test_nothing_is_written_before_a_task_is_started(
+    sandbox: "Sandbox", args: list[str], stdin: str
+) -> None:
+    result = run(*args, stdin=stdin, env=sandbox.env)
+
+    assert result.stderr == ""
+    assert result.returncode == 0
+    assert sandbox.created() == []
 
 
 def test_ctrl_c_exits_cleanly() -> None:
@@ -170,7 +260,7 @@ def test_ctrl_c_exits_cleanly() -> None:
 
 @pytest.mark.parametrize("utf8_erase", ["iutf8", "-iutf8"])
 def test_erasing_a_wide_character_keeps_the_line_intact(utf8_erase: str) -> None:
-    """Type 안녕, press Backspace, type x: the line that comes back is 안x.
+    """Type 안녕, press Backspace, type x: the hint answers the message 안x.
 
     ``utf8_erase`` turns the terminal's own UTF-8 aware erase on or off. With it
     off, a terminal erases one byte of the three-byte character.
@@ -191,7 +281,7 @@ def test_erasing_a_wide_character_keeps_the_line_intact(utf8_erase: str) -> None
     try:
         read_until(terminal, PROMPT.encode())
         os.write(terminal, "안녕".encode() + b"\x7f" + b"x\r")
-        read_until(terminal, "\r\n안x\r\n".encode())
+        read_until(terminal, '"안x"'.encode())
         os.write(terminal, b"\x04")
         # A command cannot finish exiting until what it printed has been read.
         read_to_end(terminal)
@@ -203,7 +293,7 @@ def test_erasing_a_wide_character_keeps_the_line_intact(utf8_erase: str) -> None
         process.wait()
 
 
-def test_echo_works_where_readline_is_unavailable(tmp_path: Path) -> None:
+def test_hints_work_where_readline_is_unavailable(tmp_path: Path) -> None:
     """Some platforms, such as Windows, have no readline module to load."""
     # Python runs sitecustomize when it starts. This one makes importing readline
     # fail, whether readline is a file or is built into the interpreter.
@@ -213,6 +303,8 @@ def test_echo_works_where_readline_is_unavailable(tmp_path: Path) -> None:
 
     result = run(stdin="hi\n", env={**os.environ, "PYTHONPATH": str(tmp_path)})
 
-    assert result.stdout == echoed("hi")
+    hint, end = answers(result.stdout)
+    assert_is_a_hint(hint, "hi")
+    assert end == "\n"
     assert result.stderr == ""
     assert result.returncode == 0
