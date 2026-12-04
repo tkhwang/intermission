@@ -70,7 +70,11 @@ class TaskDatabase:
         A database that does not exist yet has no task, and is not created.
         """
         database = database_path()
-        if not database.exists():
+        try:
+            found = database.exists()
+        except OSError as error:
+            raise _unusable(database, error) from error
+        if not found:
             return set()
         with _opened(database) as engine:
             tasks = engine.query("Task", where={"project": project}, limit=None)

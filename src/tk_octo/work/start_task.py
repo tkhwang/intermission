@@ -56,6 +56,7 @@ class Project:
     branches: tuple[Branch, ...]
     base_branches: tuple[str, ...] = ()
     branch_prefix: str = "feature"
+    repo_bases: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -276,12 +277,17 @@ def _choose(
     last = len(options)
     while True:
         answer = console.ask(f"Choose [1-{last}]: " if last > 1 else "Choose [1]: ")
-        if not (answer.strip().isdecimal() and 1 <= int(answer) <= last):
+        try:
+            number = int(answer) if answer.strip().isdecimal() else 0
+        except ValueError:
+            # Too many digits for int(): no choice has such a number.
+            number = 0
+        if not 1 <= number <= last:
             console.show(f"Type a number from 1 to {last}.")
             continue
-        reason = refuse(int(answer) - 1)
+        reason = refuse(number - 1)
         if reason is None:
-            return int(answer) - 1
+            return number - 1
         console.show(reason)
 
 
@@ -297,7 +303,11 @@ def _confirm(console: Console, question: str) -> bool:
 
 
 def _ask_new_branch(
-    console: Console, project: Project, projects: Projects, accounts: Accounts
+    console: Console,
+    project: Project,
+    projects: Projects,
+    accounts: Accounts,
+    started: Collection[str],
 ) -> Branch:
     """Ask for the type and the name of a new branch, and return what it will be.
 
@@ -320,6 +330,9 @@ def _ask_new_branch(
             branch = projects.name_branch(project, name.strip(), task_type)
         except Failed as failed:
             console.show(str(failed))
+            continue
+        if branch.name in started:
+            console.show(f"{branch.name} already has a task: choose another name.")
             continue
         problem = accounts.branch_problem(project, branch.name)
         if problem is None:
@@ -384,7 +397,7 @@ def _plan(
     index = _choose(console, title, [*labels, "(new branch)"], already_started)
     new = index == len(project.branches)
     if new:
-        branch = _ask_new_branch(console, project, projects, accounts)
+        branch = _ask_new_branch(console, project, projects, accounts, started)
     else:
         branch = project.branches[index]
     kinds = tasks.agents()
@@ -418,9 +431,15 @@ def _send_summary(start: Start, agent: Agent, console: Console, spaces: Spaces) 
     try:
         while agent.blocked:
             console.show(f"{agent.name} asks before it takes a message:")
-            console.show(spaces.read(agent))
+            screen = spaces.read(agent)
+            console.show(screen)
             if not _confirm(console, "Press Enter for it? [Y/n] "):
                 raise Cancelled
+            # The question may have changed while the user read it, and Enter
+            # must answer only the question the user saw.
+            if spaces.read(agent) != screen:
+                console.show(f"{agent.name} shows something else now.")
+                continue
             spaces.press_enter(agent)
             agent = spaces.wait(agent)
         spaces.prompt(agent, start.summary)
@@ -432,6 +451,29 @@ def _send_summary(start: Start, agent: Agent, console: Console, spaces: Spaces) 
         return
     console.show(f"The summary was not sent to {agent.name}: {reason}")
     console.show(start.summary)
+
+
+def _start_and_record(start: Start, tab: Tab, spaces: Spaces, tasks: Tasks) -> Agent:
+    """Start the agent of ``tab``, then record its task, and return the agent.
+
+    Raises ``Failed`` with the reason when either step fails. The tab is left
+    for the caller to close.
+    """
+    try:
+        agent = spaces.start_agent(tab)
+    except Failed as failed:
+        raise Failed(f"{start.agent} did not start: {failed}") from failed
+    try:
+        tasks.start(
+            start.project.name,
+            start.branch.name,
+            start.agent,
+            start.request,
+            start.owner,
+        )
+    except Failed as failed:
+        raise Failed(f"The task was not recorded: {failed}") from failed
+    return agent
 
 
 def run(
@@ -466,7 +508,7 @@ def run(
         try:
             projects.add(start.project, start.branch)
         except Failed as failed:
-            console.show(f"The branch was not created: {failed}")
+            console.show(f"Creating {start.branch.name} failed: {failed}")
             return
     console.show(f"Starting {start.agent} in {start.space.name}...")
     try:
@@ -477,20 +519,13 @@ def run(
         console.show(f"No tab was opened: {failed}")
         return
     try:
-        agent = spaces.start_agent(tab)
+        agent = _start_and_record(start, tab, spaces, tasks)
     except Failed as failed:
-        console.show(_close(spaces, tab, f"{start.agent} did not start: {failed}"))
+        console.show(_close(spaces, tab, str(failed)))
         return
-    try:
-        tasks.start(
-            start.project.name,
-            start.branch.name,
-            start.agent,
-            start.request,
-            start.owner,
-        )
-    except Failed as failed:
-        console.show(_close(spaces, tab, f"The task was not recorded: {failed}"))
-        return
+    except KeyboardInterrupt:
+        # An agent whose task is not recorded does not stay.
+        console.show(_close(spaces, tab, f"{start.agent} was stopped."))
+        raise
     _send_summary(start, agent, console, spaces)
     console.show(f"Started Task {start.key} with {start.agent} in {start.space.name}.")

@@ -16,12 +16,19 @@ from tk_octo.work.start_task import Failed
 
 # How long a command may take that only asks or tells something, in seconds.
 TIMEOUT = 10.0
+# The codes of a command that gave no answer: it did not start, did not finish
+# in time, or was interrupted with Ctrl+C.
+NOT_STARTED = "not_started"
+TIMED_OUT = "timed_out"
+INTERRUPTED = "interrupted"
 
 
 class CommandFailed(Failed):
     """An outside command did not do what it was asked.
 
-    ``code`` is the kind of error the command reported, when it reported one.
+    ``code`` is the kind of error the command reported, when it reported one,
+    or one of ``NOT_STARTED``, ``TIMED_OUT`` and ``INTERRUPTED`` when the
+    command gave no answer at all.
     """
 
     def __init__(self, reason: str, code: str | None = None) -> None:
@@ -82,11 +89,14 @@ def run(
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise CommandFailed(f"{name}: no answer within {timeout:g} seconds") from None
+        raise CommandFailed(
+            f"{name}: no answer within {timeout:g} seconds", TIMED_OUT
+        ) from None
     except KeyboardInterrupt:
-        raise CommandFailed(f"{name}: interrupted") from None
+        raise CommandFailed(f"{name}: interrupted", INTERRUPTED) from None
     except OSError as error:
-        raise CommandFailed(f"{name}: {_one_line(error.strerror or error)}") from error
+        reason = _one_line(error.strerror or error)
+        raise CommandFailed(f"{name}: {reason}", NOT_STARTED) from error
     if done.returncode != 0:
         raise _failure(name, done)
     return done.stdout

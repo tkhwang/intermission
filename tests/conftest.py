@@ -6,6 +6,7 @@ test must reach neither the real commands nor the developer's own database.
 
 import json
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -15,20 +16,20 @@ import pytest
 # Where the real commands of this computer are, before any sandbox is entered.
 REAL_PATH = os.environ.get("PATH", os.defpath)
 
-# A stand-in for an outside command. It records how it was called, then gives
+# A stand-in for an outside command, run by the Python of the tests. It records
+# how it was called, then gives
 # the reply the test prepared for a call that starts with those arguments. When
 # several replies were prepared for the same start, each call takes the next one
 # and the last one stays.
-FAKE_COMMAND = (
-    f"#!{sys.executable}\n"
-    + """\
+FAKE_COMMAND = """\
 import json
 import os
 import sys
 import time
 from pathlib import Path
 
-command = Path(sys.argv[0])
+# A launcher that started this script tells which command was called.
+command = Path(os.environ.pop("FAKE_COMMAND", sys.argv[0]))
 call = [command.name, *sys.argv[1:]]
 
 
@@ -60,7 +61,20 @@ sys.stdout.write(reply["stdout"])
 sys.stderr.write(reply["stderr"])
 sys.exit(reply["exit"])
 """
-)
+
+
+def _launcher(command: Path) -> str:
+    """Return the file of a fake command, which runs ``FAKE_COMMAND``.
+
+    A ``#!`` line ends at the first space, so a Python whose path has spaces
+    is started through ``/bin/sh``, at the cost of one more process.
+    """
+    if not any(blank in sys.executable for blank in " \t"):
+        return f"#!{sys.executable}\n{FAKE_COMMAND}"
+    script = command.with_name("fake_command.py")
+    script.write_text(FAKE_COMMAND, encoding="utf-8")
+    python, path = shlex.quote(sys.executable), shlex.quote(str(script))
+    return f'#!/bin/sh\nFAKE_COMMAND="$0" exec {python} {path} "$@"\n'
 
 
 class Sandbox:
@@ -96,7 +110,9 @@ class Sandbox:
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Move the test process itself into the sandbox, until the test ends."""
-        inherited = ("NANO_ONTO_", "HERDR_", "HC_")
+        # GIT_ settings such as GIT_CONFIG_GLOBAL would let git read the
+        # developer's configuration.
+        inherited = ("NANO_ONTO_", "HERDR_", "HC_", "GIT_")
         for name in [name for name in os.environ if name.startswith(inherited)]:
             monkeypatch.delenv(name)
         for name, value in self.env.items():
@@ -106,7 +122,7 @@ class Sandbox:
         """Put a fake command on ``PATH`` under each of these names."""
         for name in names:
             command = self.commands / name
-            command.write_text(FAKE_COMMAND, encoding="utf-8")
+            command.write_text(_launcher(command), encoding="utf-8")
             command.chmod(0o755)
 
     def link(self, name: str) -> None:
@@ -114,7 +130,8 @@ class Sandbox:
         real = shutil.which(name, path=REAL_PATH)
         assert real is not None, f"{name} is not installed"
         command = self.commands / name
-        command.write_text(f'#!/bin/sh\nexec "{real}" "$@"\n', encoding="utf-8")
+        launcher = f'#!/bin/sh\nexec {shlex.quote(real)} "$@"\n'
+        command.write_text(launcher, encoding="utf-8")
         command.chmod(0o755)
 
     def reply(

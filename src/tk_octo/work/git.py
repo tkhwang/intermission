@@ -3,6 +3,8 @@
 This is the only module that knows how git is called.
 """
 
+from pathlib import Path
+
 from tk_octo.work._process import CommandFailed, run
 from tk_octo.work.start_task import Project
 
@@ -33,24 +35,47 @@ class Git:
     def branch_problem(self, project: Project, name: str) -> str | None:
         """Return why ``name`` cannot be a new branch of ``project``, or None.
 
-        git must take it as a branch name, and no branch of the first
-        repository, local or on origin, may have it.
+        git must take it as a branch name. In each repository of the project, no
+        branch, local or on origin, may have that name, and none may stand in
+        its way: ``feat`` stops ``feat/login``, and ``feat/login/x`` stops
+        ``feat/login``.
         """
         try:
             run(["git", "check-ref-format", "--branch", name])
-        except CommandFailed:
+        except CommandFailed as failed:
+            if failed.code is not None:
+                # git did not answer: it was interrupted or took too long.
+                raise
             return f'"{name}" is not a valid branch name: choose another name.'
-        found = run(
-            [
-                "git",
-                "-C",
-                str(project.base),
-                "for-each-ref",
-                "--format=%(refname:short)",
-                f"refs/heads/{name}",
-                f"refs/remotes/origin/{name}",
-            ]
-        )
-        if found.strip():
-            return f"{name} already exists in git: choose another name."
+        for base in project.repo_bases or (project.base,):
+            for branch in _branches(base):
+                if branch == name:
+                    return f"{name} already exists in git: choose another name."
+                if branch.startswith(f"{name}/") or name.startswith(f"{branch}/"):
+                    return (
+                        f"{name} cannot be made beside the branch {branch} in git: "
+                        "choose another name."
+                    )
         return None
+
+
+def _branches(base: Path) -> list[str]:
+    """Return the branches of the repository at ``base``, local and on origin."""
+    printed = run(
+        [
+            "git",
+            "-C",
+            str(base),
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ]
+    )
+    found = []
+    for ref in printed.splitlines():
+        if ref.startswith("refs/heads/"):
+            found.append(ref.removeprefix("refs/heads/"))
+        elif ref != "refs/remotes/origin/HEAD":
+            found.append(ref.removeprefix("refs/remotes/origin/"))
+    return found

@@ -40,10 +40,12 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 확인하면 아래 순서로 실행하고, 끝에 `Started Task <key> with <agent> in <space>.` 를 보인다.
 
-1. 새 branch 면 `workbranch add` 로 만든다. 실패하면 `The branch was not created: <이유>` 를 보이고 멈춘다.
+1. 새 branch 면 `workbranch add` 로 만든다. 실패하면 `Creating <branch> failed: <이유>` 를 보이고 멈춘다. workbranch 가 폴더를 만든 뒤에 실패했으면 (설정한 setup 명령 등) 그 폴더가 생겼다는 것과, workbranch 로 마무리한 뒤 목록에서 그 branch 를 고르라는 안내를 덧붙인다.
 2. 그 space 에 tab 을 연다. 이름은 branch, 작업 폴더는 task 폴더이고, focus 는 옮기지 않는다. tab 은 agent 를 바로 실행한다 (`codex` 는 `codex --no-daemon`). 실패하면 `No tab was opened: <이유>`.
-3. agent 가 시작해 멈출 때까지 30초까지 기다린다. agent 가 끝났거나, 오류를 알리거나, agent 상태가 없거나 (shell 만 남음), 시간이 지나면 시작 실패다. tab 을 닫고 (닫기가 실패하면 그 이유를 덧붙인다) Task 를 기록하지 않는다. 같은 branch 로 다시 시작할 수 있고, 먼저 만든 새 branch 와 폴더는 남는다.
+3. agent 가 시작해 멈출 때까지 30초까지 기다린다. agent 가 끝났거나, 오류를 알리거나, agent 상태가 없거나 (shell 만 남음), 시간이 지나도록 일하는 중이면 시작 실패다. tab 을 닫고 (닫기가 실패하면 그 이유를 덧붙인다) Task 를 기록하지 않는다. 같은 branch 로 다시 시작할 수 있고, 먼저 만든 새 branch 와 폴더는 남는다.
 4. `start_task` 로 Task 를 기록한다. 실패하면 tab 을 닫고 엔진의 이유를 보인다.
+
+   agent 를 기다리거나 Task 를 기록하는 동안 Ctrl+C 를 누르면 tab 을 닫고 message 창으로 돌아간다 (`/start-task was interrupted.`).
 5. summary 일곱 줄을 agent 에 한 메시지로 보낸다 (아래 절).
 
 ## 새 branch
@@ -58,12 +60,13 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 - type 은 `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `ci`, `build`, `revert` 가운데 하나다. 그 밖의 답은 다시 묻는다.
 - 이름은 `[A-Za-z0-9._-]` 로만 쓰고 `.`, `..` 은 안 된다. `BRANCH_PREFIX` 는 project 의 `.workbranch.config` 에서 읽고, 없으면 `feature` 다.
-- 정한 branch 이름이 `git check-ref-format --branch` 를 통과하지 못하거나, 첫 repo 에 같은 이름의 branch (local 또는 `origin`) 가 있거나, task 의 branch 또는 폴더와 겹치면 이유를 보이고 이름을 다시 묻는다.
+- 정한 branch 이름이 `git check-ref-format --branch` 를 통과하지 못하거나, 이미 Task 가 있거나, task 의 branch 또는 폴더와 겹치면 이유를 보이고 이름을 다시 묻는다. project 의 모든 repo 에서 같은 이름의 branch (local 또는 `origin`) 나 그 이름을 막는 branch (`feat/login` 에 대한 `feat` 이나 `feat/login/x`) 가 있어도 다시 묻는다. git 이 중단되거나 답하지 않으면 다시 묻지 않고 멈춘다.
+- feature base 의 이름이 task 폴더에 쓸 수 없는 글자를 담으면 (`feat/café`) 이름을 묻기 전에 이유를 보이고 멈춘다.
 - `workbranch add` 는 project 최상위에서 입력 없이 (`stdin` 은 비어 있음) 300초까지 기다려 실행한다. 만든 뒤 목록을 다시 읽어, 그 폴더가 없거나 branch 가 정한 이름과 다르면 실패로 본다.
 
 ## summary 보내기와 막힌 agent
 
-- agent 가 질문에서 막혀 있으면 (`blocked`) 그 화면의 글 (위 40줄까지) 을 `<terminal> asks before it takes a message:` 와 함께 보이고 `Press Enter for it? [Y/n] ` 로 묻는다. 동의하면 agent 에 Enter 하나만 보내고 다시 멈출 때까지 기다린다. 또 막히면 다시 보이고 다시 묻는다. 동의 없이 agent 에 키를 보내는 길은 없다.
+- agent 가 질문에서 막혀 있으면 (`blocked`) 그 화면의 글 (위 40줄까지) 을 `<terminal> asks before it takes a message:` 와 함께 보이고 `Press Enter for it? [Y/n] ` 로 묻는다. 동의하면 화면을 다시 읽어, 보여 준 화면과 같을 때만 agent 에 Enter 하나를 보내고 다시 멈출 때까지 기다린다. 화면이 바뀌었으면 `<terminal> shows something else now.` 를 보이고 새 화면으로 다시 묻는다. 또 막히면 다시 보이고 다시 묻는다. 동의 없이 agent 에 키를 보내는 길은 없다.
 - 막혀 있지 않으면 `hc send` 로 보낸다. 막힌 agent 에 억지로 보내는 `--force` 는 쓰지 않는다. agent 에서 사람이 쓰던 글이 있으면 `hc send` 가 60초까지 기다리므로 70초까지 기다린다.
 - 묻는 자리에서 거절하거나 Ctrl+C·입력 끝이면, Enter 뒤 30초 안에 준비되지 않으면, 화면 읽기·키 보내기·메시지 보내기가 실패하면 `The summary was not sent to <terminal>: <이유>` 와 summary 전문을 보인다. Task 와 agent 는 남는다.
 

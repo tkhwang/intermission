@@ -803,6 +803,7 @@ def test_workbranch_lists_projects_with_the_branches_of_their_task_folders(
             ),
             base_branches=("main",),
             branch_prefix="feature",
+            repo_bases=(root / "_base" / "tk-octo",),
         )
     ]
     assert sandbox.calls() == [["workbranch", "list", "--global", "--json"]]
@@ -1062,12 +1063,16 @@ class World:
     settled: list[Agent] = field(default_factory=lambda: [READY])
     project: Project = PROJECT
     in_git: set[str] = field(default_factory=set)
+    screens: list[str] = field(default_factory=list)
+    interrupting: set[str] = field(default_factory=set)
 
     def did(self, *call: str) -> None:
         """Keep a call, and fail it when the test says that it fails."""
         self.calls.append(call)
         if call[0] in self.failing:
             raise Failed(f"{call[0]} failed")
+        if call[0] in self.interrupting:
+            raise KeyboardInterrupt
 
     def flow(self, request: str, *answers: str) -> "Script":
         """Run /start-task with these answers and return its console."""
@@ -1106,7 +1111,7 @@ class FakeHerdr:
 
     def read(self, agent: Agent) -> str:
         self.world.did("read", agent.name)
-        return QUESTION
+        return self.world.screens.pop(0) if self.world.screens else QUESTION
 
     def press_enter(self, agent: Agent) -> None:
         self.world.did("press_enter", agent.name)
@@ -1413,6 +1418,7 @@ def test_flow_shows_the_question_of_a_blocked_agent_and_sends_enter_on_ack() -> 
         START_AGENT,
         RECORD,
         READ,
+        READ,
         PRESS_ENTER,
         WAIT,
         PROMPT,
@@ -1432,8 +1438,10 @@ def test_flow_shows_each_new_question_and_asks_for_each_ack() -> None:
         START_AGENT,
         RECORD,
         READ,
+        READ,
         PRESS_ENTER,
         WAIT,
+        READ,
         READ,
         PRESS_ENTER,
         WAIT,
@@ -1461,8 +1469,8 @@ def test_flow_sends_no_key_without_an_ack_and_shows_the_summary(
     ("failing", "calls"),
     [
         pytest.param("read", [READ], id="screen-not-read"),
-        pytest.param("press_enter", [READ, PRESS_ENTER], id="key-not-sent"),
-        pytest.param("wait", [READ, PRESS_ENTER, WAIT], id="not-ready-in-time"),
+        pytest.param("press_enter", [READ, READ, PRESS_ENTER], id="key-not-sent"),
+        pytest.param("wait", [READ, READ, PRESS_ENTER, WAIT], id="not-ready-in-time"),
     ],
 )
 def test_flow_shows_the_summary_when_a_blocked_agent_cannot_be_helped(
@@ -1765,6 +1773,7 @@ def test_e2e_blocked_agent_gets_enter_on_ack_and_then_the_summary(
         ["get", "t2"],
         ["wait", AGENT],
         ["get", AGENT],
+        ["read", AGENT],
         ["read", AGENT],
         ["keys", AGENT],
         ["wait", AGENT],
@@ -2103,7 +2112,7 @@ def test_flow_branch_that_workbranch_cannot_make_opens_no_tab() -> None:
     console = world.flow("fix it", "1", "3", "", "login", "1", "")
 
     assert world.calls == [ADD]
-    assert console.shown[-1] == "The branch was not created: add failed"
+    assert console.shown[-1] == "Creating feat/login failed: add failed"
 
 
 def test_flow_agent_that_does_not_start_on_a_new_branch_leaves_its_folder() -> None:
@@ -2216,3 +2225,187 @@ def test_e2e_refusing_a_new_branch_makes_nothing(
     assert "Branch: feat/login (new)" in done.stdout
     assert changes(sandbox) == []
     assert sandbox.created() == []
+
+
+# Findings of the review of PR #3.
+
+
+def test_flow_asks_again_when_the_question_changed_before_enter() -> None:
+    """Enter answers only the question the user saw."""
+    other = " Allow this command?\n ❯ 1. Yes\n   2. No"
+    world = World(started_agent=BLOCKED, screens=[QUESTION, other, other, other])
+
+    console = world.flow("fix the login bug", "1", "1", "1", "", "", "")
+
+    assert world.calls == [
+        OPEN_TAB,
+        START_AGENT,
+        RECORD,
+        READ,
+        READ,
+        READ,
+        READ,
+        PRESS_ENTER,
+        WAIT,
+        PROMPT,
+    ]
+    assert "t7 shows something else now." in console.shown
+    assert console.shown.index(QUESTION) < console.shown.index(other)
+
+
+@pytest.mark.parametrize(
+    ("interrupted", "calls"),
+    [
+        pytest.param("start_agent", [OPEN_TAB, START_AGENT], id="starting"),
+        pytest.param("start", [OPEN_TAB, START_AGENT, RECORD], id="recording"),
+    ],
+)
+def test_flow_ctrl_c_before_the_task_is_recorded_closes_the_tab(
+    interrupted: str, calls: list[tuple[str, ...]]
+) -> None:
+    world = World(interrupting={interrupted})
+
+    with pytest.raises(KeyboardInterrupt):
+        world.flow("fix the login bug", "1", "1", "1", "")
+
+    assert world.calls == [*calls, CLOSE_TAB]
+
+
+def test_flow_new_branch_name_that_has_a_task_is_asked_again() -> None:
+    """A task can outlive its folder and its branch."""
+    world = World(tasks_started={"feat/login"})
+
+    console = world.flow("fix it", "1", "3", "", "login", "login2", "1", "")
+
+    assert "feat/login already has a task: choose another name." in console.shown
+    assert world.calls[0] == (
+        "add",
+        "tk-octo",
+        "feat/login2",
+        str(ROOT / "feat-login2"),
+    )
+
+
+def test_flow_number_too_long_for_int_is_asked_again() -> None:
+    world = World()
+
+    console = world.flow("fix it", "1" * 5000, "1")
+
+    assert console.shown.count("Type a number from 1 to 2.") == 1
+
+
+def test_herdr_agent_still_working_when_the_wait_ends_is_not_ready(
+    sandbox: "Sandbox",
+) -> None:
+    sandbox.install("hc")
+    hc_settles(sandbox, "t7", "working")
+
+    with pytest.raises(Failed) as failed:
+        Herdr().start_agent(Tab("tb9", "t7"))
+
+    assert str(failed.value) == "hc: t7 was not ready within 30 seconds"
+
+
+def test_tasks_database_behind_a_folder_that_cannot_be_entered_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o000)
+    monkeypatch.setenv("TK_OCTO_DB", str(locked / "octo.db"))
+    try:
+        with pytest.raises(Failed) as failed:
+            TaskDatabase().started("tk-octo")
+    finally:
+        locked.chmod(0o700)
+
+    assert str(failed.value).startswith(f"The database {locked / 'octo.db'}")
+
+
+def test_workbranch_feature_base_that_cannot_name_a_folder_is_a_reason() -> None:
+    with pytest.raises(Failed) as failed:
+        parent_branch(a_project("feat/café"))
+
+    assert "feat/café" in str(failed.value)
+    assert "workbranch cannot name a task folder" in str(failed.value)
+
+
+def test_workbranch_add_that_fails_after_making_the_folder_says_so(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = tmp_path / "shop"
+    (root / "feat-login").mkdir(parents=True)
+    project = Project("shop", root, root / "_base" / "shop", (), ("main",))
+    sandbox.install("workbranch")
+    sandbox.reply("workbranch", "add", stderr="[!] setup failed: npm ci\n", exit=1)
+
+    with pytest.raises(Failed) as failed:
+        Workbranch().add(project, Branch("feat/login", root / "feat-login"))
+
+    assert str(failed.value) == (
+        f"workbranch: [!] setup failed: npm ci {root / 'feat-login'} was made: "
+        "finish it with workbranch, then choose feat/login from the branches."
+    )
+
+
+def test_git_interrupted_name_check_is_not_an_invalid_name(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = Project("tk-octo", tmp_path, tmp_path / "_base" / "tk-octo", ())
+    sandbox.install("git")
+    sandbox.reply("git", "check-ref-format", sleep=TIMEOUT)
+    main_thread = threading.main_thread().ident
+    assert main_thread is not None
+    ctrl_c = threading.Timer(0.3, signal.pthread_kill, (main_thread, signal.SIGINT))
+
+    ctrl_c.start()
+    try:
+        with pytest.raises(Failed) as failed:
+            Git().branch_problem(project, "feat/login")
+    finally:
+        ctrl_c.cancel()
+
+    assert str(failed.value) == "git: interrupted"
+
+
+@pytest.mark.parametrize(
+    ("existing", "reason"),
+    [
+        ("feat", "cannot be made beside the branch feat"),
+        ("feat/login/x", "cannot be made beside the branch feat/login/x"),
+    ],
+)
+def test_git_branch_in_the_way_of_the_new_name_is_a_problem(
+    sandbox: "Sandbox", tmp_path: Path, existing: str, reason: str
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_commit(tmp_path / "tk-octo")
+    git("-C", project.base, "branch", existing)
+
+    assert reason in (Git().branch_problem(project, "feat/login") or "")
+
+
+def test_git_unrelated_branch_with_the_same_start_is_no_problem(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_commit(tmp_path / "tk-octo")
+    git("-C", project.base, "branch", "feature")
+
+    assert Git().branch_problem(project, "feat/login") is None
+
+
+def test_git_new_branch_name_in_another_repository_is_a_problem(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.link("git")
+    root = tmp_path / "shop"
+    api = project_with_a_commit(root).base
+    web = root / "_base" / "web"
+    git("init", "--quiet", web)
+    git("-C", web, "commit", "--quiet", "--allow-empty", "-m", "init")
+    git("-C", web, "branch", "feat/login")
+    project = Project("shop", root, api, (), ("main", "main"), repo_bases=(api, web))
+
+    assert Git().branch_problem(project, "feat/login") == (
+        "feat/login already exists in git: choose another name."
+    )

@@ -71,6 +71,7 @@ def _project(listed: Any) -> Project:
         branches,
         tuple(repo["baseBranch"] for repo in listed["baseRepos"]),
         _setting(root, "BRANCH_PREFIX", "feature"),
+        tuple(base / repo["name"] for repo in listed["baseRepos"]),
     )
 
 
@@ -80,7 +81,8 @@ def parent_branch(project: Project) -> str | None:
     workbranch names a new branch after its base when that base is a feature
     branch (``feature/*``, ``feat/*`` or ``<BRANCH_PREFIX>/*``), and after the
     task's type otherwise. Raises ``Failed`` when the repositories of the
-    project start from bases of both kinds, or from different feature branches.
+    project start from bases of both kinds, or from different feature branches,
+    or from one whose name cannot be part of a task folder.
     """
     prefixes = ("feature/", "feat/", f"{project.branch_prefix}/")
     bases = set(project.base_branches)
@@ -88,7 +90,13 @@ def parent_branch(project: Project) -> str | None:
     if not features:
         return None
     if len(bases) == 1:
-        return bases.pop()
+        parent = bases.pop()
+        if not set(parent.replace("/", "-")) <= _SAFE:
+            raise CommandFailed(
+                f"{project.name} starts from {parent}, and workbranch cannot name "
+                "a task folder after it: create its new branch with workbranch."
+            )
+        return parent
     raise CommandFailed(
         f"{project.name} starts its repositories from different bases "
         f"({', '.join(sorted(bases))}): create its new branch with workbranch."
@@ -117,6 +125,14 @@ def new_branch(project: Project, name: str, task_type: str | None = None) -> Bra
             f'"{task_type}" is not a task type: use one of {", ".join(TASK_TYPES)}.'
         )
     return Branch(branch, project.root / folder)
+
+
+def _finish(branch: Branch) -> str:
+    """Return what to do with a task folder that workbranch left unfinished."""
+    return (
+        f"{branch.folder} was made: finish it with workbranch, then choose "
+        f"{branch.name} from the branches."
+    )
 
 
 def _project_at(folders: Sequence[Path], projects: Sequence[Project]) -> Project | None:
@@ -181,11 +197,17 @@ class Workbranch:
         names after the folder. Raises ``Failed`` when it fails, or when the
         task it made is not the one that was named.
         """
-        run(
-            ["workbranch", "add", branch.folder.name],
-            timeout=ADD_TIMEOUT,
-            cwd=project.root,
-        )
+        try:
+            run(
+                ["workbranch", "add", branch.folder.name],
+                timeout=ADD_TIMEOUT,
+                cwd=project.root,
+            )
+        except CommandFailed as failed:
+            if not branch.folder.exists():
+                raise
+            # It failed after making the folder, in a setup command for example.
+            raise CommandFailed(f"{failed} {_finish(branch)}", failed.code) from failed
         made = [
             one
             for listed in self.projects()
@@ -201,7 +223,7 @@ class Workbranch:
         if made[0].name != branch.name:
             raise CommandFailed(
                 f"workbranch: {branch.folder.name} is on {made[0].name}, "
-                f"not on {branch.name}"
+                f"not on {branch.name}. Start its task by choosing {made[0].name}."
             )
         return made[0]
 

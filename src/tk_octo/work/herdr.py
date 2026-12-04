@@ -6,6 +6,7 @@ and ``hc`` talks to the programs that run in its terminals. Both print JSON.
 """
 
 import json
+import math
 import os
 import shutil
 import time
@@ -48,19 +49,19 @@ def _settle(terminal: str) -> Agent:
     in a shell that stays when the agent exits, so a terminal without an agent
     status has no agent.
     """
+    late = CommandFailed(f"hc: {terminal} was not ready within {READY_TIMEOUT} seconds")
     deadline = time.monotonic() + READY_TIMEOUT
+    left = READY_TIMEOUT
     while True:
-        left = max(1, round(deadline - time.monotonic()))
         waited = _hc("wait", terminal, "--timeout", str(left), timeout=left + TIMEOUT)
         with reading("hc"):
             reason = waited["reason"]
         # A message typed to tk-octo's own terminal also ends a wait.
-        if reason != "message" or time.monotonic() >= deadline:
+        left = math.ceil(deadline - time.monotonic())
+        if reason != "message" or left <= 0:
             break
     if reason == "timeout":
-        raise CommandFailed(
-            f"hc: {terminal} was not ready within {READY_TIMEOUT} seconds"
-        )
+        raise late
     shown = _hc("get", terminal)
     with reading("hc"):
         state = shown["state"]
@@ -72,6 +73,9 @@ def _settle(terminal: str) -> Agent:
         raise CommandFailed(f"hc: {terminal} reports an error")
     if status is None:
         raise CommandFailed(f"hc: no agent is running in {terminal}")
+    if status == "working":
+        # The wait ended without the agent settling.
+        raise late
     return Agent(terminal, blocked=status == "blocked")
 
 
