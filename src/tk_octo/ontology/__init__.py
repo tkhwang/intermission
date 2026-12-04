@@ -13,6 +13,7 @@ from tk_octo._vendor.nano_onto import (
     Actor,
     Engine,
     Ontology,
+    StoreError,
     VersionError,
     open_store,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "Actor",
     "Engine",
     "Ontology",
+    "StoreError",
     "VersionError",
     "load_ontology",
     "open_engine",
@@ -42,13 +44,16 @@ def open_engine(database: str | Path) -> Engine:
     tables, when it does not exist yet. A database that follows another ontology
     is refused with ``VersionError`` and closed again.
 
-    The engine picks its backend from the path, and ``NANO_ONTO_GRAPH`` adds a
-    graph replica beside that backend. This function overrides neither: a path
-    such as ``octo.duckdb`` or a ``postgresql://`` URL does not open a SQLite
-    file.
+    The engine can keep a graph replica beside the database, and reads where
+    from ``NANO_ONTO_GRAPH``. tk-octo keeps none, whatever that variable says.
+
+    The engine picks its backend from the path, and this function does not
+    override that: a path such as ``octo.duckdb`` or a ``postgresql://`` URL
+    does not open a SQLite file.
     """
     ontology = load_ontology()
-    store = open_store(str(database), ontology)
+    # An empty graph path tells the engine not to look for one in the environment.
+    store = open_store(str(database), ontology, graph="")
     try:
         return Engine(ontology, store)
     except BaseException:

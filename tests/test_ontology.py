@@ -27,6 +27,13 @@ from tk_octo.ontology import (
 )
 
 OWNER = Actor("tk", "owner")
+# What start_task needs to start the work on one branch of a project.
+START = {
+    "project": "tk-octo",
+    "branch": "feat/x",
+    "agent": "claude",
+    "title": "ontology 연결하기",
+}
 # The engine's command-line module sits beside the module that defines Engine.
 COMMAND_LINE = f"{Engine.__module__.rpartition('.')[0]}.cli"
 TIMEOUT = 10
@@ -74,6 +81,11 @@ def meanings(ontology: Ontology) -> dict[str, str | None]:
     return found
 
 
+def without(name: str) -> dict[str, str]:
+    """Return the parameters of start_task with one of them left out."""
+    return {key: value for key, value in START.items() if key != name}
+
+
 def command_line(
     *args: str, schema: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -99,12 +111,22 @@ def command_line(
 def test_definition_has_the_first_role_object_and_action() -> None:
     ontology = load_ontology()
     task = ontology.object_types["Task"]
+    start_task = ontology.action_types["start_task"]
 
     assert ontology.name == "octo"
     assert "owner" in ontology.roles
     assert task.primary_key == "task_id"
-    assert {"task_id", "title", "status", "owner"} <= set(task.properties)
-    assert ontology.action_types["start_task"].allowed_roles == ["owner"]
+    assert set(task.properties) == {
+        "task_id",
+        "project",
+        "branch",
+        "agent",
+        "title",
+        "status",
+        "owner",
+    }
+    assert set(start_task.parameters) == {"project", "branch", "agent", "title"}
+    assert start_task.allowed_roles == ["owner"]
 
 
 def test_every_name_has_its_meaning_in_english() -> None:
@@ -122,13 +144,18 @@ def test_every_action_says_who_may_run_it() -> None:
         assert set(action.allowed_roles) <= set(ontology.roles), action.name
 
 
-def test_owner_starts_a_task(engine: Engine) -> None:
-    result = engine.execute("start_task", {"title": "ontology 연결하기"}, OWNER)
+@pytest.mark.parametrize("agent", ["claude", "codex", "grok"])
+def test_owner_starts_a_task(engine: Engine, agent: str) -> None:
+    result = engine.execute("start_task", START | {"agent": agent}, OWNER)
 
     assert result.status == "executed"
+    assert result.created["task"] == "tk-octo:feat/x"
     assert engine.query("Task") == [
         {
-            "task_id": result.created["task"],
+            "task_id": "tk-octo:feat/x",
+            "project": "tk-octo",
+            "branch": "feat/x",
+            "agent": agent,
             "title": "ontology 연결하기",
             "status": "open",
             "owner": "tk",
@@ -136,26 +163,53 @@ def test_owner_starts_a_task(engine: Engine) -> None:
     ]
 
 
-def test_each_task_gets_its_own_id_and_owner(engine: Engine) -> None:
-    first = engine.execute("start_task", {"title": "같은 제목"}, OWNER)
-    second = engine.execute("start_task", {"title": "같은 제목"}, Actor("lee", "owner"))
+def test_a_branch_of_a_project_is_started_only_once(engine: Engine) -> None:
+    first = engine.execute("start_task", START, OWNER)
+    again = engine.execute(
+        "start_task", START | {"agent": "codex", "title": "다시"}, Actor("lee", "owner")
+    )
 
-    assert first.created["task"] != second.created["task"]
+    assert first.status == "executed"
+    assert again.status == "invalid"
+    assert [
+        (task["task_id"], task["agent"], task["title"], task["owner"])
+        for task in engine.query("Task")
+    ] == [("tk-octo:feat/x", "claude", "ontology 연결하기", "tk")]
+
+
+def test_other_branches_and_projects_have_their_own_tasks(engine: Engine) -> None:
+    engine.execute("start_task", START, OWNER)
+    engine.execute("start_task", START | {"branch": "feat/y"}, OWNER)
+    engine.execute("start_task", START | {"project": "other"}, Actor("lee", "owner"))
+
     assert {task["task_id"]: task["owner"] for task in engine.query("Task")} == {
-        first.created["task"]: "tk",
-        second.created["task"]: "lee",
+        "tk-octo:feat/x": "tk",
+        "tk-octo:feat/y": "tk",
+        "other:feat/x": "lee",
     }
 
 
 def test_undeclared_role_is_denied(engine: Engine) -> None:
-    result = engine.execute("start_task", {"title": "x"}, Actor("bot", "agent"))
+    result = engine.execute("start_task", START, Actor("bot", "agent"))
 
     assert result.status == "denied"
     assert engine.query("Task") == []
 
 
-@pytest.mark.parametrize("params", [{}, {"title": ""}], ids=["missing", "empty"])
-def test_task_without_a_title_is_invalid(
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param(without("title"), id="no-title"),
+        pytest.param(START | {"title": ""}, id="empty-title"),
+        pytest.param(without("project"), id="no-project"),
+        pytest.param(START | {"project": ""}, id="empty-project"),
+        pytest.param(without("branch"), id="no-branch"),
+        pytest.param(START | {"branch": ""}, id="empty-branch"),
+        pytest.param(without("agent"), id="no-agent"),
+        pytest.param(START | {"agent": "gemini"}, id="unknown-agent"),
+    ],
+)
+def test_task_that_lacks_something_is_invalid(
     engine: Engine, params: dict[str, str]
 ) -> None:
     result = engine.execute("start_task", params, OWNER)
@@ -165,9 +219,9 @@ def test_task_without_a_title_is_invalid(
 
 
 def test_every_execution_is_recorded(engine: Engine) -> None:
-    engine.execute("start_task", {"title": "기록 남기기"}, OWNER)
-    engine.execute("start_task", {"title": "x"}, Actor("bot", "agent"))
-    engine.execute("start_task", {}, OWNER)
+    engine.execute("start_task", START, OWNER)
+    engine.execute("start_task", START | {"branch": "feat/y"}, Actor("bot", "agent"))
+    engine.execute("start_task", START, OWNER)
 
     records = [
         (row["actor"], row["role"], row["action"], row["outcome"])
@@ -185,15 +239,29 @@ def test_database_is_created_and_can_be_reopened(tmp_path: Path) -> None:
 
     first = open_engine(database)
     with closing(first.store):
-        first.execute("start_task", {"title": "남는 일"}, OWNER)
+        first.execute("start_task", START | {"title": "남는 일"}, OWNER)
     second = open_engine(database)
     with closing(second.store):
         titles = [task["title"] for task in second.query("Task")]
-        again = second.execute("start_task", {"title": "다음 일"}, OWNER)
+        again = second.execute("start_task", START | {"branch": "feat/y"}, OWNER)
 
     assert database.is_file()
     assert titles == ["남는 일"]
     assert again.status == "executed"
+
+
+def test_graph_setting_of_the_shell_adds_no_second_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine can keep a graph replica beside the database; tk-octo has none."""
+    monkeypatch.setenv("NANO_ONTO_GRAPH", str(tmp_path / "graph.lbdb"))
+
+    opened = open_engine(tmp_path / "octo.db")
+    with closing(opened.store):
+        result = opened.execute("start_task", START, OWNER)
+
+    assert result.status == "executed"
+    assert [path.name for path in tmp_path.iterdir()] == ["octo.db"]
 
 
 def test_database_of_another_ontology_is_refused_and_closed(tmp_path: Path) -> None:
@@ -228,14 +296,20 @@ def test_start_task_runs_from_the_engines_command_line(tmp_path: Path) -> None:
 
     checked = command_line("validate")
     created = command_line("init", *database)
+    params = ("project=tk-octo", "branch=feat/x", "agent=grok", "title=직접 실행")
     started = command_line(
-        "run", "start_task", "-p", "title=직접 실행", *as_owner, *database, "--json"
+        "run",
+        "start_task",
+        *(part for param in params for part in ("-p", param)),
+        *as_owner,
+        *database,
+        "--json",
     )
     listed = command_line("query", "Task", *database, "--json")
 
     assert (checked.returncode, created.returncode) == (0, 0)
     assert json.loads(started.stdout)["status"] == "executed"
     assert [
-        (task["title"], task["status"], task["owner"])
+        (task["task_id"], task["agent"], task["title"], task["status"], task["owner"])
         for task in json.loads(listed.stdout)["objects"]
-    ] == [("직접 실행", "open", "tk")]
+    ] == [("tk-octo:feat/x", "grok", "직접 실행", "open", "tk")]

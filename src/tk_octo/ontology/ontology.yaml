@@ -4,7 +4,7 @@
 # for what its name means, so keep one meaning per name and write it here.
 
 name: octo
-version: 0.1.0
+version: 0.2.0
 
 roles:
   owner:
@@ -14,15 +14,32 @@ roles:
 object_types:
   Task:
     label: Task
-    description: A piece of work that one owner is responsible for.
+    description: >-
+      The work on one branch of a project, done with a coding agent. One owner
+      is responsible for it.
     primary_key: task_id
-    id_prefix: T-
     properties:
       task_id:
         type: string
         required: true
         label: Task ID
-        description: The identifier the engine gives the task when it is started.
+        description: The project and the branch of the task, joined by a colon.
+      project:
+        type: string
+        required: true
+        label: Project
+        description: The workbranch project the task belongs to.
+      branch:
+        type: string
+        required: true
+        label: Branch
+        description: The git branch the task is worked on.
+      agent:
+        type: string
+        required: true
+        enum: [claude, codex, grok]
+        label: Agent
+        description: The coding agent that works on the task.
       title:
         type: string
         required: true
@@ -44,10 +61,21 @@ action_types:
   start_task:
     label: Start a task
     description: >-
-      Register a new piece of work and start it. Whoever runs this action
-      becomes the owner of the task.
+      Register the work on one branch of a project and start it. Whoever runs
+      this action becomes the owner of the task. A branch of a project is
+      started only once.
     allowed_roles: [owner]
     parameters:
+      project:
+        type: string
+        description: The workbranch project the task belongs to.
+      branch:
+        type: string
+        description: The git branch the task is worked on.
+      agent:
+        type: string
+        enum: [claude, codex, grok]
+        description: The coding agent that works on the task.
       title:
         type: string
         description: What the task is about.
@@ -55,5 +83,9 @@ action_types:
       - create: Task
         as: task
         set:
+          task_id: params.project + ':' + params.branch
+          project: params.project
+          branch: params.branch
+          agent: params.agent
           title: params.title
           owner: actor.id
