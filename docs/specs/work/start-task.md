@@ -1,0 +1,108 @@
+# `/start-task`: 작업 시작하기
+
+message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나에서 coding agent 를 시작하고, 그 일을 ontology 의 `Task` 로 기록한다. 코드는 `src/tk_octo/work/` 에 있다.
+
+## 필요한 것
+
+| 도구 | 쓰는 곳 | 없을 때 보이는 이유 |
+|---|---|---|
+| Herdr.app 의 `herdr-app`, `hc` | space 목록, tab 열기·닫기, agent 상태·화면·키·메시지 | `Herdr is not installed: …` |
+| Herdr.app 의 terminal (`HC_TERMINAL_ID` 가 있음) | tk-octo 를 실행하는 곳 | `Not in a Herdr terminal: …` |
+| `workbranch` | project, task 폴더와 branch 목록, 새 task 만들기 | `workbranch is not installed: …` |
+| git | 각 project 의 `user.email`, 새 branch 이름 검사 | `git has no user.email in <base>: …` |
+
+- 각 경우 이유 한 줄을 보이고 아무것도 바꾸지 않은 채 message 창으로 돌아온다. message 창, 안내, 끝내기, `--version` 은 이 도구들 없이도 동작한다.
+- herdr CLI (TUI) 는 지원하지 않는다.
+
+## 흐름
+
+고르기와 확인까지는 아무것도 바꾸지 않는다. 번호가 아니거나 범위 밖인 답은 `Type a number from 1 to N.` 을 보이고 다시 묻는다.
+
+1. **space**: Herdr.app 의 space 를 모두 보인다. 이름 뒤에 짝지은 project 를 붙이고 (`octo (tk-octo)`), project 가 아닌 space 에는 `(not a workbranch project)` 를 붙인다. 그것을 고르면 이유를 보이고 멈춘다.
+2. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다. 없으면 이유를 보이고 멈춘다.
+3. **branch**: project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. 이미 Task 가 있는 branch 에는 `(task started)` 를 붙이고, 고르면 이유를 보이고 다시 묻는다.
+4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
+5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
+6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
+7. **summary**: 아래 일곱 줄을 보이고 `Start? [Y/n] ` 로 묻는다. Enter, `y`, `yes` 는 확인, `n`, `no` 는 거절이고 그 밖의 답은 다시 묻는다.
+
+   ```text
+   Action: start_task
+   Object: Task <project>:<branch>
+   Request: <설명>
+   Space: <space>
+   Branch: <branch>          새 branch 면 뒤에 " (new)"
+   Agent: <agent>
+   Folder: <task 폴더>
+   ```
+
+묻는 자리에서 Ctrl+C, 입력 끝, 거절은 `Cancelled.` 를 보이고 message 창으로 돌아간다. 상태를 바꾸는 바깥 명령과 DB 쓰기는 한 번도 일어나지 않는다.
+
+확인하면 아래 순서로 실행하고, 끝에 `Started Task <key> with <agent> in <space>.` 를 보인다.
+
+1. 새 branch 면 `workbranch add` 로 만든다. 실패하면 `Creating <branch> failed: <이유>` 를 보이고 멈춘다. workbranch 가 폴더를 만든 뒤에 실패했으면 (설정한 setup 명령 등) 그 폴더가 생겼다는 것과, workbranch 로 마무리한 뒤 목록에서 그 branch 를 고르라는 안내를 덧붙인다.
+2. 그 space 에 tab 을 연다. 이름은 branch, 작업 폴더는 task 폴더이고, focus 는 옮기지 않는다. tab 은 agent 를 바로 실행한다 (`codex` 는 `codex --no-daemon`). 실패하면 `No tab was opened: <이유>`.
+3. agent 가 시작해 멈출 때까지 30초까지 기다린다. agent 가 끝났거나, 오류를 알리거나, agent 상태가 없거나 (shell 만 남음), 시간이 지나도록 일하는 중이면 시작 실패다. tab 을 닫고 (닫기가 실패하면 그 이유를 덧붙인다) Task 를 기록하지 않는다. 같은 branch 로 다시 시작할 수 있고, 먼저 만든 새 branch 와 폴더는 남는다.
+4. `start_task` 로 Task 를 기록한다. 실패하면 tab 을 닫고 엔진의 이유를 보인다.
+
+   agent 를 기다리거나 Task 를 기록하는 동안 Ctrl+C 를 누르면 tab 을 닫고 message 창으로 돌아간다 (`/start-task was interrupted.`).
+5. summary 일곱 줄을 agent 에 한 메시지로 보낸다 (아래 절).
+
+## 새 branch
+
+workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 미리 계산해 보인다.
+
+| project 의 base | 묻는 것 | task 폴더 | branch |
+|---|---|---|---|
+| feature branch 가 아님 (`main`, `master` 등) | type (Enter 는 `feat`) 과 이름 | `<type>-<이름>` | `<type>/<이름>` |
+| 모든 repo 가 같은 feature branch (`feature/*`, `feat/*`, `<BRANCH_PREFIX>/*`) | 이름 | `<base 의 / 를 - 로>-<이름>` | `<base>-<이름>` |
+| repo 마다 base 가 다름 | — | — | 확인 전에 이유를 보이고 멈춘다 |
+
+- type 은 `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `ci`, `build`, `revert` 가운데 하나다. 그 밖의 답은 다시 묻는다.
+- 이름은 `[A-Za-z0-9._-]` 로만 쓰고 `.`, `..` 은 안 된다. `BRANCH_PREFIX` 는 project 의 `.workbranch.config` 에서 읽고, 없으면 `feature` 다.
+- 정한 branch 이름이 `git check-ref-format --branch` 를 통과하지 못하거나, 이미 Task 가 있거나, task 의 branch 또는 폴더와 겹치면 이유를 보이고 이름을 다시 묻는다. project 의 모든 repo 에서 같은 이름의 branch (local 또는 `origin`) 나 그 이름을 막는 branch (`feat/login` 에 대한 `feat` 이나 `feat/login/x`) 가 있어도 다시 묻는다. git 이 중단되거나 답하지 않으면 다시 묻지 않고 멈춘다.
+- feature base 의 이름이 task 폴더에 쓸 수 없는 글자를 담으면 (`feat/café`) 이름을 묻기 전에 이유를 보이고 멈춘다.
+- `workbranch add` 는 project 최상위에서 입력 없이 (`stdin` 은 비어 있음) 300초까지 기다려 실행한다. 만든 뒤 목록을 다시 읽어, 그 폴더가 없거나 branch 가 정한 이름과 다르면 실패로 본다.
+
+## summary 보내기와 막힌 agent
+
+- agent 가 질문에서 막혀 있으면 (`blocked`) 그 화면의 글 (위 40줄까지) 을 `<terminal> asks before it takes a message:` 와 함께 보이고 `Press Enter for it? [Y/n] ` 로 묻는다. 동의하면 화면을 다시 읽어, 보여 준 화면과 같을 때만 agent 에 Enter 하나를 보내고 다시 멈출 때까지 기다린다. 화면이 바뀌었으면 `<terminal> shows something else now.` 를 보이고 새 화면으로 다시 묻는다. 또 막히면 다시 보이고 다시 묻는다. 동의 없이 agent 에 키를 보내는 길은 없다.
+- 막혀 있지 않으면 `hc send` 로 보낸다. 막힌 agent 에 억지로 보내는 `--force` 는 쓰지 않는다. agent 에서 사람이 쓰던 글이 있으면 `hc send` 가 60초까지 기다리므로 70초까지 기다린다.
+- 묻는 자리에서 거절하거나 Ctrl+C·입력 끝이면, Enter 뒤 30초 안에 준비되지 않으면, 화면 읽기·키 보내기·메시지 보내기가 실패하면 `The summary was not sent to <terminal>: <이유>` 와 summary 전문을 보인다. Task 와 agent 는 남는다.
+
+## space 와 project 짝짓기
+
+- space 의 폴더는 그 space 의 terminal 마다 지금 일하는 폴더 (`hc get` 의 foreground 폴더, 없으면 시작 폴더) 를 먼저, space 를 만들 때의 폴더를 마지막에 둔다. Herdr.app 은 space 의 폴더를 terminal 이 옮겨 가도 바꾸지 않는다.
+- 다른 machine 의 space 는 폴더가 없어 project 와 짝지어지지 않는다. 사라진 terminal 은 건너뛴다.
+- 폴더 가운데 처음으로 어떤 project 안에 있는 폴더가 그 space 의 project 를 정한다. 두 project 가 겹치면 안쪽 project 다.
+- workbranch 의 목록은 `workbranch list --global --json` 이고 `schemaVersion` 2 만 읽는다. 다른 버전은 이유가 된다.
+
+## DB
+
+- DB 는 사용자당 하나이고 모든 project 의 Task 를 담는다. 경로는 `TK_OCTO_DB` 가 있으면 그 값, 없거나 비었으면 `~/.config/tk-octo/octo.db` 다. `XDG_CONFIG_HOME` 은 보지 않는다.
+- DB 는 Task 를 처음 기록할 때 만든다. 폴더는 사용자만 읽을 수 있게 (0700) 만든다. `--version`, `--help`, 안내, 취소, 멈춤에서는 파일과 폴더가 생기지 않는다.
+- 개발자의 shell 에 있는 `NANO_ONTO_*` 는 DB 를 바꾸지 않는다. `NANO_ONTO_GRAPH` 가 있어도 SQLite 파일 하나만 생긴다.
+- DB 가 다른 정의를 따르거나 열 수 없으면 branch 목록을 보이기 전에 `The database <경로> cannot be used: <이유>` 를 보이고 멈춘다.
+- Task 의 owner 와 실행 기록의 actor 는 git `user.email`, role 은 `owner` 다. email 은 DB 와 화면에만 남는다.
+
+## 바깥 명령
+
+- 모든 바깥 명령은 `src/tk_octo/work/_process.py` 하나에서 부른다. 인자 목록으로 부르고 shell 을 쓰지 않으며, `stdin` 은 비우고 시간 제한을 둔다. 사용자가 쓴 글은 인자 하나로만 넘어간다.
+- exit 0 이 아니면 stderr (없으면 stdout) 의 JSON `error` (문자열, 또는 `message` 와 `kind` 를 가진 객체) 를, 없으면 첫 줄을, 그것도 없으면 `exit status <N>` 을 `<명령>: <이유>` 한 줄로 바꾼다. 시간이 지나거나 Ctrl+C 로 끊기거나 JSON 이 깨져도 한 줄 이유가 되고 traceback 은 나오지 않는다.
+
+## 구조
+
+| 파일 | 맡는 것 |
+|---|---|
+| `start_task.py` | 흐름. Protocol 다섯 (`Console`, `Spaces`, `Projects`, `Accounts`, `Tasks`) 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
+| `herdr.py` | Herdr.app (`herdr-app`, `hc`) |
+| `workbranch.py` | workbranch 와 새 branch 이름 규칙 |
+| `git.py` | git |
+| `tasks.py` | DB 와 ontology (`start_task`) |
+| `_process.py` | 바깥 명령 실행과 오류 한 줄 |
+| `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task` |
+
+## 테스트
+
+- `tests/test_work.py` 의 흐름 테스트는 Protocol 을 구현한 메모리 안의 가짜로 경로와 상태를 바꾸는 호출의 순서를 본다.
+- 경계 테스트와 전체 테스트는 `tests/conftest.py` 의 가짜 `herdr-app`, `hc`, `workbranch` 실행 파일과 임시 폴더의 실제 git 저장소를 쓴다. 전체 테스트는 설치된 `tk-octo` 를 실제로 띄우고 임시 `HOME`, `XDG_CONFIG_HOME`, `TK_OCTO_DB` 를 쓴다.

@@ -24,6 +24,7 @@
 - `ruff format` 은 markdown 문서 안의 python 코드 블록도 검사한다. 문서에 넣은 python 예시도 format 검사를 통과해야 한다.
 - ruff 와 ty 는 `src/tk_octo/_vendor` 를 검사하지 않는다. 넣은 소스는 upstream 의 기준을 따른다. ruff 는 파일을 직접 지정해도 제외하고 (`force-exclude`), ty 는 `--force-exclude` 를 붙여야 제외한다.
 - 테스트는 `tests/` 에 있다. `tests/test_cli.py` 는 설치된 `tk-octo` 를 실제로 실행해 확인한다. 신호와 가상 터미널을 쓰므로 POSIX 에서만 실행된다.
+- 바깥 도구 (`herdr-app`, `hc`, `workbranch`) 는 테스트에서 `tests/conftest.py` 의 가짜 실행 파일로 대신한다. 가짜는 받은 인자와 실행 폴더를 남기고 미리 정한 답을 낸다. git 은 임시 폴더의 실제 저장소를 쓴다. 그래서 테스트는 이 도구들이 없는 CI 에서도 돈다.
 - `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고, `src/tk_octo/_vendor/` 의 테스트는 `tests/test_vendor.py` 다. `src/tk_octo/__init__.py` 의 `__version__` 은 `tests/test_cli.py` 가 확인한다.
 
 ## CI
@@ -35,4 +36,5 @@
 ## 문서
 
 - `README.md`(영어)와 `README.ko.md`(한국어)는 같은 내용과 같은 명령을 담는다. CI 가 돌리는 네 검사 명령은 README 와 같다.
+- README 의 준비물과 실행 절은 바깥 도구 (Herdr.app, workbranch, git `user.email`), message 창과 `/start-task` 의 흐름, DB 위치를 담는다.
 - README 의 Ontology 절은 정의 파일의 위치, 넣은 엔진과 그 license, 엔진의 명령줄로 해 보는 방법을 담는다.
