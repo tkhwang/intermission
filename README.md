@@ -4,12 +4,12 @@
 
 Office of the CTO: an agent for software developers.
 
-> Early stage. For now `tk-octo` starts coding agents on the branches of your projects. More is added as the work goes on.
+> Early stage. For now `tk-octo` starts coding agents on the branches of your projects, and completes that work. More is added as the work goes on.
 
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/). It downloads Python 3.13 if you do not have it.
-- For `/start-task`:
+- For `/start-task` and `/complete-task`:
   - Herdr.app, with its `herdr-app` and `hc` commands on your `PATH`. Run `tk-octo` in a terminal of Herdr.app.
   - [workbranch](https://github.com/tkhwang/workbranch), with your projects registered in it.
   - git, with `user.email` set in each project. It becomes the owner of the task.
@@ -44,7 +44,18 @@ This opens the message window: type one message a line. Press Ctrl+D or Ctrl+C t
 
 tk-octo then creates the new branch with `workbranch add`, opens a tab in the space with the agent working in the branch's folder, records the task, and sends the summary to the agent as its first message. When the agent stops at a question while it starts, tk-octo shows its screen and presses Enter in it once you agree.
 
-tk-octo records each task in a SQLite file, `~/.config/tk-octo/octo.db`. Set `TK_OCTO_DB` to use another file.
+`/complete-task` completes a task you started:
+
+```text
+> /complete-task
+```
+
+1. Choose one of the started tasks.
+2. Read the summary: the task, its folder, and the Herdr tabs that work in that folder (a tab whose agent is still working is marked). Confirm it with Enter (`n` cancels). Nothing changes before this.
+
+tk-octo then records the task as completed and closes those tabs. It leaves the tab it runs in open, and a tab it cannot close is shown with the reason; the task is completed either way. The task folder and the branch stay. Only the owner of a task completes it, and a completed branch cannot be started again: start new work on a new branch.
+
+tk-octo records each task in a SQLite file, `~/.config/tk-octo/octo.db`. Set `TK_OCTO_DB` to use another file. A database made by an earlier version of tk-octo cannot be used: tk-octo says so and leaves it alone. Delete it, or set `TK_OCTO_DB` to another file, to start a new one.
 
 To see the version:
 
@@ -54,11 +65,11 @@ uv run tk-octo --version
 
 ## Ontology
 
-tk-octo describes what it works with as an ontology: object types, the actions that change them, and the roles that may run each action. The definition is one file, [`src/tk_octo/ontology/ontology.yaml`](src/tk_octo/ontology/ontology.yaml). So far it has one object type, `Task`, and one action, `start_task`.
+tk-octo describes what it works with as an ontology: object types, the actions that change them, and the roles that may run each action. The definition is one file, [`src/tk_octo/ontology/ontology.yaml`](src/tk_octo/ontology/ontology.yaml). So far it has one object type, `Task`, and two actions, `start_task` and `complete_task`.
 
 The engine that runs the ontology is [nano-onto](https://github.com/JayLZhou/nano-ontology). It is not on PyPI, so its source is kept in this repository under [`src/tk_octo/_vendor/`](src/tk_octo/_vendor/README.md), with a record of the upstream commit it came from and of any change we make to it. nano-onto is MIT licensed. Its license is `src/tk_octo/_vendor/nano_onto.LICENSE`.
 
-`/start-task` records a task by running the action `start_task`. To try the ontology yourself, run the engine's own command line. The commands are written for a POSIX shell such as bash or zsh:
+`/start-task` records a task by running the action `start_task`, and `/complete-task` completes it with `complete_task`. To try the ontology yourself, run the engine's own command line. The commands are written for a POSIX shell such as bash or zsh:
 
 ```sh
 export NANO_ONTO_SCHEMA=src/tk_octo/ontology/ontology.yaml

@@ -8,7 +8,7 @@
 |---|---|---|
 | `tk-octo` | message 창을 연다 (아래) | 0 |
 | `tk-octo --version` | stdout 에 `tk-octo <버전>` 한 줄을 낸다 | 0 |
-| `tk-octo --help` | message 창 설명, `/start-task`, 끝내는 키 (`Ctrl+D`, `Ctrl+Z` 뒤 Enter, `Ctrl+C`) 를 보여 준다 | 0 |
+| `tk-octo --help` | message 창 설명, `/start-task`, `/complete-task`, 끝내는 키 (`Ctrl+D`, `Ctrl+Z` 뒤 Enter, `Ctrl+C`) 를 보여 준다 | 0 |
 | 모르는 인자 | stderr 에 사용법을 내고 stdout 은 비운다 | 2 |
 
 버전은 `pyproject.toml` 의 `version` 한 곳에서 나온다. `tk_octo.__version__` 은 설치된 패키지 정보에서 읽는다.
@@ -16,7 +16,7 @@
 ## message 창
 
 - prompt `> ` 를 보이고 한 줄에 message 하나를 읽기를 반복한다. 앞뒤 공백은 뗀다.
-- 명령은 ontology 의 action 이름에서 `_` 를 `-` 로 바꾼 이름이다. 지금 명령은 `/start-task` 하나다 (`docs/specs/work/start-task.md`). 명령은 대소문자를 구별하고, 이름 뒤의 글은 앞뒤 공백을 떼어 명령에 넘긴다.
+- 명령은 ontology 의 action 이름에서 `_` 를 `-` 로 바꾼 이름이다. 지금 명령은 `/start-task` (`docs/specs/work/start-task.md`) 와 `/complete-task` (`docs/specs/work/complete-task.md`) 둘이다. 명령은 대소문자를 구별하고, 이름 뒤의 글은 앞뒤 공백을 떼어 명령에 넘긴다.
 - 명령이 아닌 message 에는 `"<받은 글>" is not a command.` 뒤에 쓸 수 있는 명령과 끝내는 키를 붙인 한 줄을, `/` 로 시작하는 모르는 명령에는 `Unknown command "<이름>".` 으로 시작하는 한 줄을 보인다. 아무것도 바꾸지 않고 DB 도 만들지 않는다.
 - 빈 줄과 공백만 있는 줄에는 아무것도 출력하지 않는다.
 - prompt 에서 입력이 끝나거나 (Ctrl+D, Windows 에서는 Ctrl+Z 뒤 Enter) Ctrl+C 를 누르면 줄을 바꾸고 종료 코드 0 으로 끝난다. 오류 메시지는 내지 않는다.

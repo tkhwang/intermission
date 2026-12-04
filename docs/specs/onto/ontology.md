@@ -4,7 +4,7 @@ ontology 는 무엇이 있고(object) 무엇을 할 수 있는지(action), 누�
 
 ## 정의 파일
 
-- 정의는 `src/tk_octo/ontology/ontology.yaml` 파일 하나다. 이름은 `octo`, 버전은 `0.2.0` 이다.
+- 정의는 `src/tk_octo/ontology/ontology.yaml` 파일 하나다. 이름은 `octo`, 버전은 `0.3.0` 이다.
 - 엔진이 이 파일을 읽어 그대로 실행한다. object 나 action 을 python class 나 함수로 따로 만들지 않는다.
 - 이름의 뜻은 정의의 `label` 과 `description` 이 원본이고 영어로 쓴다 (원칙 1). 엔진이 이 글을 agent 가 읽는 설명으로 그대로 내보낸다.
 - 아래의 한국어 풀이는 설명이다. 정의와 다르면 정의가 맞다.
@@ -29,7 +29,7 @@ project 의 branch 하나에서 coding agent 로 하는 일이다. owner 한 사
 | `branch` | string | 예 | task 를 하는 git branch |
 | `agent` | string | 예 | 일하는 coding agent. `claude`, `codex`, `grok` 가운데 하나 |
 | `title` | string | 예 | 무엇에 관한 일인지 |
-| `status` | string | 아니오 | 일이 어디까지 왔는지. 값은 `open` 하나이고 기본값이다 |
+| `status` | string | 아니오 | 일이 어디까지 왔는지. `start_task` 가 등록하면 `started` (기본값), `complete_task` 가 끝내면 `completed` 다 |
 | `owner` | string | 예 | 이 task 를 책임지는 사람 |
 
 link 는 없다.
@@ -42,7 +42,7 @@ project 의 branch 하나에서 할 일을 등록하고 시작한다. 실행한 
 
 - 실행할 수 있는 role: `owner`
 - parameter: `project`, `branch`, `agent` (`claude` | `codex` | `grok`), `title`. 모두 string 이다.
-- 결과: `Task` 하나를 만든다. `task_id` 는 `<project>:<branch>`, 나머지 property 는 준 값, `owner` 는 실행한 actor 의 id, `status` 는 `open` 이다.
+- 결과: `Task` 하나를 만든다. `task_id` 는 `<project>:<branch>`, 나머지 property 는 준 값, `owner` 는 실행한 actor 의 id, `status` 는 `started` 다.
 
 | 실행 | 결과 | `Task` |
 |---|---|---|
@@ -52,6 +52,23 @@ project 의 branch 하나에서 할 일을 등록하고 시작한다. 실행한 
 | parameter 가 없거나 빈 문자열이거나 `agent` 가 목록 밖 | `invalid` | 생기지 않는다 |
 
 - 한글 `title` 은 그대로 저장된다.
+
+### `complete_task`
+
+started 인 task 하나를 끝낸다. task 의 owner 만 끝낼 수 있고, 끝낸 task 는 다시 열리지 않는다. 끝낸 branch 의 key 는 남으므로 그 branch 로 `start_task` 를 다시 할 수 없다.
+
+- 실행할 수 있는 role: `owner`
+- parameter: `task` (`object_ref` → `Task`). 값은 task 의 key (`<project>:<branch>`) 다.
+- rule: `task_is_started` (`status` 가 `started` 가 아니면 거절), `owner_completes` (task 의 `owner` 가 실행한 actor 의 id 가 아니면 거절).
+- 결과: 그 `Task` 의 `status` 를 `completed` 로 바꾼다. 다른 property 는 그대로다.
+
+| 실행 | 결과 | `Task` |
+|---|---|---|
+| owner 가 started task 의 key 로 실행 | `executed` | `status` 가 `completed` 가 된다 |
+| owner 가 아닌 actor 가 실행 | `denied` (`Only the owner of the task completes it.`) | 그대로다 |
+| 이미 completed 인 task 로 실행 | `denied` (`The task is not started.`) | 그대로다 |
+| 없는 key 로 실행 | `invalid` (`task: Task '<key>' not found`) | 생기지 않는다 |
+| completed task 의 `project`, `branch` 로 `start_task` | `invalid` (`Task '<key>' already exists`) | 그대로다 |
 
 ## 실행 기록
 
@@ -90,13 +107,15 @@ result.created["task"]  # "tk-octo:feat/login"
 engine.query("Task")
 # [{"task_id": "tk-octo:feat/login", "project": "tk-octo",
 #   "branch": "feat/login", "agent": "claude", "title": "로그인",
-#   "status": "open", "owner": "tk"}]
+#   "status": "started", "owner": "tk"}]
+engine.execute("complete_task", {"task": "tk-octo:feat/login"}, owner).status
+# "executed"
 engine.store.close()
 ```
 
 - 예시의 결과는 새로 만든 DB 에서 처음 실행했을 때의 값이다. 이미 `Task` 가 있는 DB 에서는 조회 결과에 앞선 `Task` 도 나온다.
 - object 는 python 객체가 아니라 dict 로 돌아오고, action 은 이름 문자열로 실행한다.
-- `tk-octo` 의 `/start-task` 가 `start_task` 로 Task 를 기록한다 (`docs/specs/work/start-task.md`). WORK 에서 ontology 를 쓰는 코드는 `src/tk_octo/work/tasks.py` 하나다.
+- `tk-octo` 의 `/start-task` 가 `start_task` 로 Task 를 기록하고 (`docs/specs/work/start-task.md`), `/complete-task` 가 `complete_task` 로 끝낸다 (`docs/specs/work/complete-task.md`). WORK 에서 ontology 를 쓰는 코드는 `src/tk_octo/work/tasks.py` 하나다.
 
 ## 데이터
 
@@ -140,6 +159,7 @@ uv run python -m tk_octo._vendor.nano_onto.cli audit
 
 - `--dry-run` 을 붙이면 달라진 곳만 보여 주고 적용하지 않는다. 적용하면 DB 가 고친 정의를 따르고, 고치기 전의 정의는 그 DB 에서 거절된다.
 - `label` 이나 `description` 만 고친 경우에는 있던 object 가 그대로 남는다.
+- `0.2.0` (상태 `open`) 에서 `0.3.0` (상태 `started`, `completed`) 으로는 옮기지 않는다. 있던 값 `open` 이 새 enum 에 없어 `migrate` 가 멈추고, tk-octo 도 옮기는 장치를 두지 않는다. `0.2.0` 의 DB 는 지우거나 `TK_OCTO_DB` 로 다른 경로를 주어 새로 시작한다 (`docs/specs/work/start-task.md` 의 DB 절).
 
 ## 테스트
 

@@ -1,4 +1,4 @@
-"""Tests for the tk-octo ontology and its first action, ``start_task``.
+"""Tests for the tk-octo ontology and its actions, ``start_task`` and ``complete_task``.
 
 Every test runs the vendored nano-onto engine for real, on a SQLite database in
 a temporary folder. Nothing is mocked.
@@ -108,10 +108,11 @@ def command_line(
         )
 
 
-def test_definition_has_the_first_role_object_and_action() -> None:
+def test_definition_has_its_role_object_and_actions() -> None:
     ontology = load_ontology()
     task = ontology.object_types["Task"]
     start_task = ontology.action_types["start_task"]
+    complete_task = ontology.action_types["complete_task"]
 
     assert ontology.name == "octo"
     assert "owner" in ontology.roles
@@ -127,6 +128,9 @@ def test_definition_has_the_first_role_object_and_action() -> None:
     }
     assert set(start_task.parameters) == {"project", "branch", "agent", "title"}
     assert start_task.allowed_roles == ["owner"]
+    assert set(complete_task.parameters) == {"task"}
+    assert complete_task.allowed_roles == ["owner"]
+    assert task.properties["status"].enum == ["started", "completed"]
 
 
 def test_every_name_has_its_meaning_in_english() -> None:
@@ -157,7 +161,7 @@ def test_owner_starts_a_task(engine: Engine, agent: str) -> None:
             "branch": "feat/x",
             "agent": agent,
             "title": "ontology 연결하기",
-            "status": "open",
+            "status": "started",
             "owner": "tk",
         }
     ]
@@ -218,10 +222,73 @@ def test_task_that_lacks_something_is_invalid(
     assert engine.query("Task") == []
 
 
+def test_owner_completes_a_started_task(engine: Engine) -> None:
+    engine.execute("start_task", START, OWNER)
+
+    result = engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+
+    assert result.status == "executed"
+    assert engine.query("Task") == [
+        {
+            "task_id": "tk-octo:feat/x",
+            "project": "tk-octo",
+            "branch": "feat/x",
+            "agent": "claude",
+            "title": "ontology 연결하기",
+            "status": "completed",
+            "owner": "tk",
+        }
+    ]
+
+
+def test_only_the_owner_completes_a_task(engine: Engine) -> None:
+    engine.execute("start_task", START, OWNER)
+
+    result = engine.execute(
+        "complete_task", {"task": "tk-octo:feat/x"}, Actor("lee", "owner")
+    )
+
+    assert result.status == "denied"
+    assert result.messages == ["denied: Only the owner of the task completes it."]
+    assert [task["status"] for task in engine.query("Task")] == ["started"]
+
+
+def test_a_completed_task_is_not_completed_again(engine: Engine) -> None:
+    engine.execute("start_task", START, OWNER)
+    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+
+    again = engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+
+    assert again.status == "denied"
+    assert again.messages == ["denied: The task is not started."]
+    assert [task["status"] for task in engine.query("Task")] == ["completed"]
+
+
+def test_a_task_that_does_not_exist_is_not_completed(engine: Engine) -> None:
+    result = engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+
+    assert result.status == "invalid"
+    assert engine.query("Task") == []
+
+
+def test_a_completed_branch_is_not_started_again(engine: Engine) -> None:
+    engine.execute("start_task", START, OWNER)
+    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+
+    again = engine.execute("start_task", START, OWNER)
+
+    assert again.status == "invalid"
+    assert again.messages == ["Task 'tk-octo:feat/x' already exists"]
+    assert [task["status"] for task in engine.query("Task")] == ["completed"]
+
+
 def test_every_execution_is_recorded(engine: Engine) -> None:
     engine.execute("start_task", START, OWNER)
     engine.execute("start_task", START | {"branch": "feat/y"}, Actor("bot", "agent"))
     engine.execute("start_task", START, OWNER)
+    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, Actor("lee", "owner"))
+    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
 
     records = [
         (row["actor"], row["role"], row["action"], row["outcome"])
@@ -231,6 +298,9 @@ def test_every_execution_is_recorded(engine: Engine) -> None:
         ("tk", "owner", "start_task", "executed"),
         ("bot", "agent", "start_task", "denied"),
         ("tk", "owner", "start_task", "invalid"),
+        ("lee", "owner", "complete_task", "denied"),
+        ("tk", "owner", "complete_task", "executed"),
+        ("tk", "owner", "complete_task", "denied"),
     ]
 
 
@@ -312,4 +382,4 @@ def test_start_task_runs_from_the_engines_command_line(tmp_path: Path) -> None:
     assert [
         (task["task_id"], task["agent"], task["title"], task["status"], task["owner"])
         for task in json.loads(listed.stdout)["objects"]
-    ] == [("tk-octo:feat/x", "grok", "직접 실행", "open", "tk")]
+    ] == [("tk-octo:feat/x", "grok", "직접 실행", "started", "tk")]

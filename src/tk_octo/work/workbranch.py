@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tk_octo.work._process import CommandFailed, reading, run, run_json
-from tk_octo.work.start_task import Branch, Project, Space
+from tk_octo.work.flow import Branch, Project, Space
 
 # The version of the ``workbranch list --json`` output that is read here.
 SCHEMA_VERSION = 2
@@ -157,9 +157,7 @@ class Workbranch:
     def unavailable(self) -> str | None:
         """Return why workbranch cannot be used from here, or None when it can."""
         if shutil.which("workbranch") is None:
-            return (
-                "workbranch is not installed: /start-task needs the workbranch command."
-            )
+            return "workbranch is not installed: tk-octo needs the workbranch command."
         return None
 
     def projects(self) -> list[Project]:
@@ -189,6 +187,12 @@ class Workbranch:
             if project is not None:
                 found[space.id] = project
         return found
+
+    def project_named(self, name: str) -> Project | None:
+        """Return the project called ``name``, or None when there is none."""
+        return next(
+            (project for project in self.projects() if project.name == name), None
+        )
 
     def add(self, project: Project, branch: Branch) -> Branch:
         """Make the task folder and the branch that ``new_branch`` named.

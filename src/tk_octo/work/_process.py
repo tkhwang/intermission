@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from tk_octo.work.start_task import Failed
+from tk_octo.work.flow import Failed
 
 # How long a command may take that only asks or tells something, in seconds.
 TIMEOUT = 10.0
