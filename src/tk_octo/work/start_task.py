@@ -98,6 +98,28 @@ def _ask_new_branch(
         console.show(problem)
 
 
+def _space_label(space: Space, project: Project | None) -> str:
+    """Name a space in the list: ``[project] branch``.
+
+    The branch is the one whose task folder the space works in. A space that
+    works in no task folder, such as the root of the project, is named by its
+    own name, and a space outside every project gets ``[-]``.
+    """
+    if project is None:
+        return f"[-] {space.name}"
+    here = [folder.resolve() for folder in space.folders]
+    branch = next(
+        (
+            branch
+            for folder in here
+            for branch in project.branches
+            if folder.is_relative_to(branch.folder.resolve())
+        ),
+        None,
+    )
+    return f"[{project.name}] {branch.name if branch else space.name}"
+
+
 def _plan(
     request: str,
     console: Console,
@@ -119,12 +141,7 @@ def _plan(
     if not found:
         raise Failed("herdr has no space to start a task in.")
     owners = projects.projects_of(found)
-    labels = [
-        f"{space.name} ({owners[space.id].name})"
-        if space.id in owners
-        else f"{space.name} (not a workbranch project)"
-        for space in found
-    ]
+    labels = [_space_label(space, owners.get(space.id)) for space in found]
     space = found[choose(console, "Spaces:", labels)]
     if space.id not in owners:
         raise Failed(

@@ -1376,7 +1376,11 @@ class FakeWorkbranch:
         return self.world.no_workbranch
 
     def projects_of(self, spaces: Sequence[Space]) -> dict[str, Project]:
-        return {space.id: self.world.project for space in spaces if space == OCTO}
+        return {
+            space.id: self.world.project
+            for space in spaces
+            if any(folder.is_relative_to(ROOT) for folder in space.folders)
+        }
 
     def project_named(self, name: str) -> Project | None:
         return self.world.project if name == self.world.project.name else None
@@ -1512,8 +1516,18 @@ def test_flow_lists_every_space_and_marks_those_outside_a_project() -> None:
 
     console = world.flow("fix the login bug", "1")
 
+    assert console.shown[0] == ("Spaces:\n  1) [tk-octo] octo\n  2) [-] notes")
+
+
+def test_flow_names_a_space_in_a_task_folder_by_its_branch() -> None:
+    world = World(
+        spaces_listed=(OCTO, Space("w3", "feat-a", (ROOT / "feat-a" / "src",)), NOTES)
+    )
+
+    console = world.flow("fix the login bug", "")
+
     assert console.shown[0] == (
-        "Spaces:\n  1) octo (tk-octo)\n  2) notes (not a workbranch project)"
+        "Spaces:\n  1) [tk-octo] octo\n  2) [tk-octo] feat/a\n  3) [-] notes"
     )
 
 
@@ -1589,7 +1603,7 @@ def test_flow_stops_at_a_space_that_is_not_a_project() -> None:
 
     console = world.flow("fix the login bug", "2")
 
-    assert "notes (not a workbranch project)" in "\n".join(console.shown)
+    assert "2) [-] notes" in "\n".join(console.shown)
     assert "not a workbranch project" in console.shown[-1]
     assert "\n" not in console.shown[-1]
     assert world.calls == []
@@ -2160,7 +2174,7 @@ def test_e2e_space_outside_every_project_is_a_reason(
     done = tk_octo(sandbox, "/start-task 로그인 버그\n2\n")
 
     assert_ended_cleanly(done)
-    assert "notes (not a workbranch project)" in done.stdout
+    assert "2) [-] notes" in done.stdout
     assert "notes is not a workbranch project" in last_line(done)
     assert changes(sandbox) == []
     assert sandbox.created() == []
@@ -2197,7 +2211,7 @@ def test_e2e_database_of_another_ontology_stops_before_the_branches(
         f"The database {sandbox.database} was made by another version of tk-octo: "
         "delete it or set TK_OCTO_DB to start a new one.\n"
     ) in done.stdout
-    assert "feat/a" not in done.stdout
+    assert "Branches of" not in done.stdout
     assert changes(sandbox) == []
     assert (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns) == (
         before
