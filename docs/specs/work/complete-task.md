@@ -32,7 +32,8 @@ message 창의 `/complete-task` 는 `/start-task` 로 시작한 Task 하나를 o
 확인하면 아래 순서로 실행하고, 끝에 `Completed Task <key>.` 를 보인다.
 
 1. `complete_task` 로 Task 를 `completed` 로 기록한다. 엔진이 거절하면 `The task was not completed: <엔진의 이유>` 를 보이고 tab 은 닫지 않는다.
-2. 찾은 tab 을 차례로 닫는다. tk-octo 가 도는 tab 은 닫지 않고 `tk-octo runs in <tab> in <space>: close it yourself when you are done.` 를 보인다. 닫기가 실패한 tab 은 `<tab> in <space> is still open: <이유>` 를 보이고 다음 tab 으로 간다. 어느 경우든 Task 는 completed 다.
+2. 확인을 기다리는 사이 terminal 이 폴더를 옮겼을 수 있으므로, 닫기 전에 task 폴더의 tab 을 다시 찾는다. 확인한 tab 가운데 다시 찾은 tab 에도 있는 것만 닫고, 빠진 tab 은 `<tab> in <space> is still open: it no longer works only in the task folder.` 를 보인다. 다시 찾기가 실패하면 `No tab was closed: <이유>` 를 보이고 tab 을 닫지 않는다. 닫을 tab 이 없으면 (tk-octo 의 tab 뿐이면) 다시 찾지 않는다.
+3. 찾은 tab 을 차례로 닫는다. tk-octo 가 도는 tab 은 닫지 않고 `tk-octo runs in <tab> in <space>: close it yourself when you are done.` 를 보인다. 닫기가 실패한 tab 은 `<tab> in <space> is still open: <이유>` 를 보이고 다음 tab 으로 간다. 어느 경우든 Task 는 completed 다.
 
 ## 닫을 tab
 

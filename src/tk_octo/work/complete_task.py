@@ -106,6 +106,18 @@ def _plan(
     return completion
 
 
+def _still_in_folder(spaces: Spaces, completion: Completion) -> set[str]:
+    """Return the ids of the tabs that still work only in the task folder.
+
+    The user may take a while to confirm, and a terminal may leave the folder
+    meanwhile, so the tabs are looked at again just before they are closed.
+    Nothing is looked at when there is no tab to close.
+    """
+    if completion.folder is None or all(tab.own for tab in completion.tabs):
+        return set()
+    return {tab.id for tab in spaces.tabs_in(completion.folder)}
+
+
 def run(
     request: str,
     console: Console,
@@ -122,7 +134,8 @@ def run(
     way is shown as a reason on one line.
 
     Then the task is recorded as completed and its tabs are closed, except the
-    tab tk-octo runs in. A tab that does not close is shown with the reason.
+    tab tk-octo runs in and a tab that no longer works only in the task folder.
+    A tab that does not close is shown with the reason.
     """
     del request
     try:
@@ -138,11 +151,24 @@ def run(
     except Failed as failed:
         console.show(f"The task was not completed: {failed}")
         return
+    try:
+        still_in = _still_in_folder(spaces, completion)
+    except Failed as failed:
+        console.show(f"No tab was closed: {failed}")
+        still_in = None
     for tab in completion.tabs:
         if tab.own:
             console.show(
                 f"tk-octo runs in {tab.name} in {tab.space}: "
                 "close it yourself when you are done."
+            )
+            continue
+        if still_in is None:
+            continue
+        if tab.id not in still_in:
+            console.show(
+                f"{tab.name} in {tab.space} is still open: "
+                "it no longer works only in the task folder."
             )
             continue
         try:

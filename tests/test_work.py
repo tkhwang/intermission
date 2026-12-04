@@ -1278,6 +1278,8 @@ class World:
     tasks: dict[str, str] = field(default_factory=dict)
     open_records: list[TaskRecord] = field(default_factory=list)
     tabs: list[FoundTab] = field(default_factory=list)
+    tabs_later: list[FoundTab] | None = None
+    tabs_read: int = 0
     started_agent: Agent = READY
     settled: list[Agent] = field(default_factory=lambda: [READY])
     project: Project = PROJECT
@@ -1338,8 +1340,13 @@ class FakeHerdr:
         self.world.did("close_tab", tab_id)
 
     def tabs_in(self, folder: Path) -> Sequence[FoundTab]:
-        if "tabs_in" in self.world.failing:
+        """Find the tabs; a second look finds ``tabs_later`` when it is set."""
+        self.world.tabs_read += 1
+        again = self.world.tabs_read > 1
+        if ("tabs_in_again" if again else "tabs_in") in self.world.failing:
             raise Failed("hc: the terminals cannot be read")
+        if again and self.world.tabs_later is not None:
+            return self.world.tabs_later
         return self.world.tabs
 
     def start_agent(self, tab: Tab) -> Agent:
@@ -3036,3 +3043,40 @@ def test_complete_flow_leaves_the_tab_tk_octo_runs_in() -> None:
         "tk-octo runs in octo in octo: close it yourself when you are done.",
         "Completed Task tk-octo:feat/a.",
     ]
+
+
+def test_complete_flow_leaves_a_tab_that_left_the_task_folder_open() -> None:
+    shell = FoundTab("tb2", "shell", "octo", working=False, own=False)
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB, shell], tabs_later=[shell])
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE, ("close_tab", "tb2")]
+    assert world.tabs_read == 2
+    assert console.shown[-2:] == [
+        "feat/a in octo is still open: it no longer works only in the task folder.",
+        "Completed Task tk-octo:feat/a.",
+    ]
+
+
+def test_complete_flow_closes_no_tab_when_the_tabs_cannot_be_read_again() -> None:
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB], failing={"tabs_in_again"})
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE]
+    assert console.shown[-2:] == [
+        "No tab was closed: hc: the terminals cannot be read",
+        "Completed Task tk-octo:feat/a.",
+    ]
+
+
+def test_complete_flow_does_not_look_again_without_a_tab_to_close() -> None:
+    own = FoundTab("tb3", "octo", "octo", working=False, own=True)
+    world = World(open_records=[TASK_A], tabs=[own], failing={"tabs_in_again"})
+
+    console = world.completing("1", "")
+
+    assert world.tabs_read == 1
+    assert world.calls == [COMPLETE]
+    assert console.shown[-1] == "Completed Task tk-octo:feat/a."
