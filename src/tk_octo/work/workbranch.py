@@ -9,13 +9,30 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from tk_octo.work._process import CommandFailed, reading, run_json
+from tk_octo.work._process import CommandFailed, reading, run, run_json
 from tk_octo.work.start_task import Branch, Project, Space
 
 # The version of the ``workbranch list --json`` output that is read here.
 SCHEMA_VERSION = 2
 # Listing looks at every repository of every project, so it may take a while.
 LIST_TIMEOUT = 30.0
+# Adding a task fetches every repository and runs the project's setup commands.
+ADD_TIMEOUT = 300.0
+# The kinds of task workbranch names a branch after, as in ``fix/login``.
+TASK_TYPES = (
+    "feat",
+    "fix",
+    "chore",
+    "docs",
+    "refactor",
+    "test",
+    "perf",
+    "ci",
+    "build",
+    "revert",
+)
+# The characters workbranch allows in the name of a task folder.
+_SAFE = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 
 
 def _setting(root: Path, name: str, default: str) -> str:
@@ -48,8 +65,58 @@ def _project(listed: Any) -> Project:
         if task["repos"] and task["repos"][0]["branch"]
     )
     return Project(
-        listed["project"], root, base / listed["baseRepos"][0]["name"], branches
+        listed["project"],
+        root,
+        base / listed["baseRepos"][0]["name"],
+        branches,
+        tuple(repo["baseBranch"] for repo in listed["baseRepos"]),
+        _setting(root, "BRANCH_PREFIX", "feature"),
     )
+
+
+def parent_branch(project: Project) -> str | None:
+    """Return the feature branch new branches of ``project`` grow from, if any.
+
+    workbranch names a new branch after its base when that base is a feature
+    branch (``feature/*``, ``feat/*`` or ``<BRANCH_PREFIX>/*``), and after the
+    task's type otherwise. Raises ``Failed`` when the repositories of the
+    project start from bases of both kinds, or from different feature branches.
+    """
+    prefixes = ("feature/", "feat/", f"{project.branch_prefix}/")
+    bases = set(project.base_branches)
+    features = {base for base in bases if base.startswith(prefixes)}
+    if not features:
+        return None
+    if len(bases) == 1:
+        return bases.pop()
+    raise CommandFailed(
+        f"{project.name} starts its repositories from different bases "
+        f"({', '.join(sorted(bases))}): create its new branch with workbranch."
+    )
+
+
+def new_branch(project: Project, name: str, task_type: str | None = None) -> Branch:
+    """Return the branch and the task folder workbranch makes for ``name``.
+
+    From a feature branch ``feat/x`` the folder is ``feat-x-<name>`` and the
+    branch ``feat/x-<name>``. From any other base it is ``<type>-<name>`` and
+    ``<type>/<name>``, so ``task_type`` must be one of ``TASK_TYPES``. Raises
+    ``Failed`` with the reason when the name or the type cannot be used.
+    """
+    if name in ("", ".", "..") or not set(name) <= _SAFE:
+        raise CommandFailed(
+            f'"{name}" cannot name a task: use letters, digits, ".", "_" and "-".'
+        )
+    parent = parent_branch(project)
+    if parent is not None:
+        folder, branch = f"{parent.replace('/', '-')}-{name}", f"{parent}-{name}"
+    elif task_type in TASK_TYPES:
+        folder, branch = f"{task_type}-{name}", f"{task_type}/{name}"
+    else:
+        raise CommandFailed(
+            f'"{task_type}" is not a task type: use one of {", ".join(TASK_TYPES)}.'
+        )
+    return Branch(branch, project.root / folder)
 
 
 def _project_at(folders: Sequence[Path], projects: Sequence[Project]) -> Project | None:
@@ -106,3 +173,55 @@ class Workbranch:
             if project is not None:
                 found[space.id] = project
         return found
+
+    def add(self, project: Project, branch: Branch) -> Branch:
+        """Make the task folder and the branch that ``new_branch`` named.
+
+        workbranch is given no input, so it asks nothing and takes the branch it
+        names after the folder. Raises ``Failed`` when it fails, or when the
+        task it made is not the one that was named.
+        """
+        run(
+            ["workbranch", "add", branch.folder.name],
+            timeout=ADD_TIMEOUT,
+            cwd=project.root,
+        )
+        made = [
+            one
+            for listed in self.projects()
+            if listed.root == project.root
+            for one in listed.branches
+            if one.folder == branch.folder
+        ]
+        if not made:
+            raise CommandFailed(
+                f"workbranch: {branch.folder.name} is not among the tasks of "
+                f"{project.name} after it was added"
+            )
+        if made[0].name != branch.name:
+            raise CommandFailed(
+                f"workbranch: {branch.folder.name} is on {made[0].name}, "
+                f"not on {branch.name}"
+            )
+        return made[0]
+
+    def task_types(self) -> tuple[str, ...]:
+        """Return the types a new branch can be named after."""
+        return TASK_TYPES
+
+    def parent_branch(self, project: Project) -> str | None:
+        """Return the feature branch new branches of ``project`` grow from."""
+        return parent_branch(project)
+
+    def name_branch(self, project: Project, name: str, task_type: str | None) -> Branch:
+        """Return the new branch and task folder ``name`` gives in ``project``.
+
+        Raises ``Failed`` when the name or type cannot be used, or when a task
+        already has that branch or folder.
+        """
+        branch = new_branch(project, name, task_type)
+        if branch.folder.exists():
+            raise CommandFailed(f"{branch.folder} already exists: choose another name.")
+        if any(one.name == branch.name for one in project.branches):
+            raise CommandFailed(f"{branch.name} already exists: choose another name.")
+        return branch

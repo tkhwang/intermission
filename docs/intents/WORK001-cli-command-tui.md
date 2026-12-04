@@ -1,9 +1,11 @@
 ---
+id: WORK001
+slug: cli-command-tui
 module: WORK
 created: 2026-12-03T19:42:40.000Z
-updated: 2026-12-03T20:52:46.000Z
+updated: 2026-12-04T07:10:00.000Z
 ---
-# cli command: `/start-task` 로 herdr 에서 작업 시작하기
+# WORK001 · cli command: `/start-task` 로 herdr 에서 작업 시작하기
 
 ## Background
 
@@ -51,7 +53,7 @@ claude 같은 대화 화면(TUI)과 LLM 연동은 이번에 하지 않고 다음
 
 ## Constraints
 
-- herdr 와 workbranch 는 사용자가 따로 설치하는 바깥 도구다. tk-octo 의 설치, 실행, 검사는 둘이 없어도 된다 (CORE001 R7). herdr 나 workbranch 가 없거나, tk-octo 가 herdr pane 밖에서 실행되었거나, 고른 space 가 workbranch project 가 아니면 `/start-task` 는 이유를 보여 주고 아무것도 바꾸지 않는다.
+- herdr 와 workbranch 는 사용자가 따로 설치하는 바깥 도구다. tk-octo 의 설치, 실행, 검사는 둘이 없어도 된다 (CORE001 R7). herdr 나 workbranch 가 없거나, tk-octo 가 herdr pane 밖에서 실행되었거나, 고른 space 가 workbranch project 가 아니면 `/start-task` 는 이유를 보여 주고 아무것도 바꾸지 않는다. (개정 2026-12-04: herdr 는 Herdr.app (`herdr-app`, `hc`) 이고, "herdr pane 안" 은 Herdr.app 의 terminal 안 (`HC_TERMINAL_ID`) 이다. herdr CLI 는 지원하지 않는다.)
 - tk-octo 는 일반 tool 이다. 코드와 설정에 개인 이름, 경로, 계정을 두지 않는다 (CORE001 R7).
 - ontology 의 원칙 여덟 가지를 따른다 (`docs/specs/onto/principles.md`). octo 코드는 Task 를 직접 고치지 않고 `start_task` 로만 만든다 (원칙 3).
 - 실행 명령은 `tk-octo` 하나뿐이다 (CORE001 R2). `tk-octo --version` 의 출력은 바뀌지 않는다.
@@ -87,6 +89,7 @@ _None._
 
 ## Planning hints
 
+- (개정 2026-12-04: 아래 herdr CLI 설명은 계획 당시의 것이다. 구현은 Herdr.app 의 `herdr-app` 과 `hc` 를 쓴다. `docs/specs/work/start-task.md`)
 - herdr 0.9.1 (https://herdr.dev). 제어 명령은 herdr pane 안(`HERDR_ENV=1`)에서 실행할 때 그 session 을 다룬다. 확인한 schema 는 `herdr api schema --json` 이다.
   - `WorkspaceInfo` 에는 폴더 경로가 없다. git 저장소일 때만 `worktree` (`repo_key`, `repo_name`, `repo_root`, `checkout_path`, `is_linked_worktree`) 가 있다. 폴더는 `PaneInfo.cwd` 로 읽는다. space 가 어느 workbranch project 인지는 pane 의 `cwd` 로 찾아야 하며, plan 에서 확인한다.
   - `tab create` 는 `cwd` 를 받는다. `agent start <name> --kind claude|codex|grok --pane <id>` 는 shell prompt 에 있는 pane 이 필요하고, agent 가 입력을 받을 준비가 되면 돌아온다. agent 이름은 `[a-z][a-z0-9_-]{0,31}` 이고 살아 있는 agent 사이에서 겹치지 않아야 한다. 글은 `agent prompt <name> <text>` 로 보낸다.
@@ -140,3 +143,34 @@ _None._
 - 2026-12-04 · 작성 → Background, Success criteria, Constraints, Requirements 를 Q1~Q13 의 결정과 코드 근거로 agent 가 썼고, Goal 의 세부는 Requirements 로 옮겼다. 묻지 않고 정한 것: 이미 Task 가 있는 branch 는 고를 때 알린다 (R4), 시작한 뒤 focus 는 octo 에 남는다 (R9), agent 를 띄우지 못하면 Task 를 남기지 않는다 (R12), summary 를 보내지 못하면 다시 보여 준다 (R13), DB 는 Task 를 처음 기록할 때 만들고 `NANO_ONTO_*` 를 따르지 않는다 (R14), tk-octo 는 herdr pane 안에서 실행한다 (R15) · 결정에서 따라 나오거나 다른 답을 고를 이유가 적은 것이다. 바꾸려면 다시 정한다
 - 2026-12-04 · 제목 → `cli command tui` 를 `cli command: /start-task 로 herdr 에서 작업 시작하기` 로 바꿨다. task slug `cli-command-tui` 는 규칙상 그대로 둔다 · Q3 에서 범위가 TUI 에서 작업 시작으로 바뀌었다
 - 2026-12-04 · module → WORK (작업 시작: herdr, workbranch, coding agent 연동) · 새 module. 요구사항 대부분이 바깥 도구 연동이고 follow-up 도 이 영역에서 늘어나, ONTO 를 따로 둔 것과 같은 이유로 CORE 와 섞지 않는다. 설정의 Modules 표에 더했고 코드 위치는 plan 에서 정한다
+
+## Outcome
+
+2026-12-04 · **Go with follow-ups**
+
+- R1, R2: `tk-octo` 가 message 창을 열고 `/start-task` 를 받는다. 명령이 아닌 글과 모르는 명령에는 안내 한 줄, Ctrl+D·Ctrl+C 는 종료 코드 0 이다.
+- R3–R8: space (짝지은 project 표시) → branch (`(task started)`, `(new branch)`) → agent → 설명 → summary 일곱 줄 → 확인. 확인 전에는 아무것도 바꾸지 않는다.
+- R5: 새 branch 는 workbranch 의 이름 규칙 (`<type>/<name>`, feature base 면 `<base>-<name>`) 으로 미리 정하고 확인 뒤 `workbranch add` 로 만든다.
+- R9–R12: Herdr.app 에 tab 을 열어 task 폴더에서 agent 를 띄우고, `start_task` 로 key `<project>:<branch>` 의 Task 를 기록하고, summary 를 첫 메시지로 보낸다. agent 시작이 실패하면 tab 을 닫고 Task 를 남기지 않는다.
+- R13: 질문에 막힌 agent 는 화면을 보이고 동의를 받아 Enter 하나만 보낸다. 보내지 못하면 이유와 summary 전문을 보인다.
+- R14: DB 는 `TK_OCTO_DB` 또는 `~/.config/tk-octo/octo.db`, 폴더 0700, `NANO_ONTO_*` 무시.
+- R15: Herdr.app 없음, terminal 밖, workbranch 없음, project 아닌 space 에 각각 이유 한 줄.
+- R16: 231 tests, ty·ruff·format·build 통과 (로컬). GitHub Actions 는 push 뒤 확인.
+- R17 (SHOULD): 실제 Herdr.app 에서 기존 branch 와 새 branch (base `main`) 를 확인했다. feature base project 는 사용자 결정으로 건너뛰었다.
+- R18 (SHOULD): 두 README 를 새 흐름으로 바꿨다.
+
+개정: herdr 대상을 계획한 herdr CLI 0.9.x 에서 사용자가 쓰는 Herdr.app (`herdr-app` + `hc`) 으로 바꿨다 (2026-12-04).
+
+Verification: `run: 2026-12-04 16:05 · mode: fix · stale: no · audit: self` · tasks 14/14 done · R-ids 18/18 complete · Quality bar 20/22 met (2 줄은 개정 전 문구) · peers 없음.
+
+Notes (막지 않음):
+- Ctrl+C 로 바깥 명령을 끊으면 kill 한 자식 process 를 기다리지 않아 `ResourceWarning` 이 난다 (`src/tk_octo/work/_process.py`). `pytest -W error` 에서 드러난다.
+- 만든 branch 가 정한 이름과 다를 때도 "The branch was not created" 로 보인다.
+- 질문에 막힌 agent 의 경로는 실제 app 에서 한 번도 나오지 않아 테스트로만 확인했다.
+- plan 의 Quality bar 몇 줄이 Herdr.app 개정 전 문구였다 (spec 은 현재 동작으로 씀).
+
+Follow-ups:
+- herdr CLI (TUI) 도 지원한다. 예전 구현은 commit `4cccd98` 에 있다.
+- `tests/test_vendor.py`, `tests/test_ontology.py`, `tests/test_cli.py` 의 `PROJECT`, `TIMEOUT` 을 `tests/conftest.py` 로 모은다.
+- 위 notes 의 Ctrl+C process 정리와 branch 실패 문구.
+- Non-goals 의 follow-up intent: agent loop, TUI, session 이어 가기, 새 space, workbranch 없이 시작, `complete_task`.

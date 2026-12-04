@@ -23,6 +23,7 @@ FAKE_COMMAND = (
     f"#!{sys.executable}\n"
     + """\
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,8 @@ def starts_with(one_call, start):
 
 with (command.parent / "calls.jsonl").open("a", encoding="utf-8") as calls:
     calls.write(json.dumps(call) + "\\n")
+with (command.parent / "folders.jsonl").open("a", encoding="utf-8") as folders:
+    folders.write(json.dumps(os.getcwd()) + "\\n")
 replies = [one for one in read("replies.jsonl") if starts_with(call, one["start"])]
 if not replies:
     sys.exit(f"fake {command.name}: no reply was prepared for {call[1:]}")
@@ -80,7 +83,7 @@ class Sandbox:
     def env(self) -> dict[str, str]:
         """The whole environment of a tk-octo that runs in this sandbox.
 
-        It has no ``NANO_ONTO_*`` setting and no sign of a herdr pane.
+        It has no ``NANO_ONTO_*`` setting and no sign of a Herdr terminal.
         """
         return {
             "PATH": str(self.commands),
@@ -93,7 +96,7 @@ class Sandbox:
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Move the test process itself into the sandbox, until the test ends."""
-        inherited = ("NANO_ONTO_", "HERDR_")
+        inherited = ("NANO_ONTO_", "HERDR_", "HC_")
         for name in [name for name in os.environ if name.startswith(inherited)]:
             monkeypatch.delenv(name)
         for name, value in self.env.items():
@@ -144,6 +147,14 @@ class Sandbox:
             return []
         lines = log.read_text(encoding="utf-8").splitlines()
         return [json.loads(line) for line in lines]
+
+    def folders(self) -> list[Path]:
+        """Return the folder each call of a fake command ran in, in order."""
+        log = self.commands / "folders.jsonl"
+        if not log.exists():
+            return []
+        lines = log.read_text(encoding="utf-8").splitlines()
+        return [Path(json.loads(line)) for line in lines]
 
     def created(self) -> list[Path]:
         """Return what was written in the sandbox, apart from its commands."""

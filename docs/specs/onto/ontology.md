@@ -4,7 +4,7 @@ ontology 는 무엇이 있고(object) 무엇을 할 수 있는지(action), 누�
 
 ## 정의 파일
 
-- 정의는 `src/tk_octo/ontology/ontology.yaml` 파일 하나다. 이름은 `octo`, 버전은 `0.1.0` 이다.
+- 정의는 `src/tk_octo/ontology/ontology.yaml` 파일 하나다. 이름은 `octo`, 버전은 `0.2.0` 이다.
 - 엔진이 이 파일을 읽어 그대로 실행한다. object 나 action 을 python class 나 함수로 따로 만들지 않는다.
 - 이름의 뜻은 정의의 `label` 과 `description` 이 원본이고 영어로 쓴다 (원칙 1). 엔진이 이 글을 agent 가 읽는 설명으로 그대로 내보낸다.
 - 아래의 한국어 풀이는 설명이다. 정의와 다르면 정의가 맞다.
@@ -20,13 +20,16 @@ ontology 는 무엇이 있고(object) 무엇을 할 수 있는지(action), 누�
 
 ### `Task`
 
-owner 한 사람이 책임지는 일 하나다.
+project 의 branch 하나에서 coding agent 로 하는 일이다. owner 한 사람이 책임진다. primary key 는 `task_id` 다.
 
 | property | type | 필수 | 풀이 |
 |---|---|---|---|
-| `task_id` | string | 예 | 식별자. task 를 시작할 때 엔진이 붙인다 (`T-0001`, `T-0002`, …) |
+| `task_id` | string | 예 | project 와 branch 를 `:` 로 이은 것 (`tk-octo:feat/login`). 엔진이 `start_task` 의 parameter 로 만든다 |
+| `project` | string | 예 | task 가 속한 workbranch project |
+| `branch` | string | 예 | task 를 하는 git branch |
+| `agent` | string | 예 | 일하는 coding agent. `claude`, `codex`, `grok` 가운데 하나 |
 | `title` | string | 예 | 무엇에 관한 일인지 |
-| `status` | string | 아니오 | 일이 어디까지 왔는지. 값은 `open` 하나이고 기본값이다. 시작한 task 는 `open` 이다 |
+| `status` | string | 아니오 | 일이 어디까지 왔는지. 값은 `open` 하나이고 기본값이다 |
 | `owner` | string | 예 | 이 task 를 책임지는 사람 |
 
 link 는 없다.
@@ -35,21 +38,20 @@ link 는 없다.
 
 ### `start_task`
 
-새 일을 등록하고 시작한다. 실행한 사람이 그 task 의 owner 가 된다.
+project 의 branch 하나에서 할 일을 등록하고 시작한다. 실행한 사람이 그 task 의 owner 가 된다. 한 project 의 한 branch 는 한 번만 시작한다.
 
 - 실행할 수 있는 role: `owner`
-- parameter: `title` (string). 무엇에 관한 일인지.
-- 결과: `Task` 하나를 만든다. `title` 은 준 값, `owner` 는 실행한 actor 의 id, `status` 는 `open` 이다.
+- parameter: `project`, `branch`, `agent` (`claude` | `codex` | `grok`), `title`. 모두 string 이다.
+- 결과: `Task` 하나를 만든다. `task_id` 는 `<project>:<branch>`, 나머지 property 는 준 값, `owner` 는 실행한 actor 의 id, `status` 는 `open` 이다.
 
 | 실행 | 결과 | `Task` |
 |---|---|---|
-| `owner` 가 `title` 을 주고 실행 | `executed`, 만든 task 의 식별자를 돌려준다 | 하나 생긴다 |
+| `owner` 가 네 parameter 를 주고 실행 | `executed`, 만든 task 의 key 를 돌려준다 | 하나 생긴다 |
+| 같은 `project` 와 `branch` 로 다시 실행 | `invalid` (`Task '<key>' already exists`) | 그대로 하나다 |
 | 선언하지 않은 role 로 실행 | `denied` (`unknown role '<role>'; this ontology defines: owner`) | 생기지 않는다 |
-| `title` 없이, 또는 빈 문자열로 실행 | `invalid` (`missing required parameter 'title'`) | 생기지 않는다 |
+| parameter 가 없거나 빈 문자열이거나 `agent` 가 목록 밖 | `invalid` | 생기지 않는다 |
 
-- 같은 `title` 로 두 번 실행하면 식별자가 다른 `Task` 가 둘 생긴다.
 - 한글 `title` 은 그대로 저장된다.
-- 공백만 있는 `title` 은 거절되지 않고 `Task` 가 만들어진다.
 
 ## 실행 기록
 
@@ -72,27 +74,37 @@ from tk_octo.ontology import Actor, open_engine
 
 engine = open_engine("octo.db")
 owner = Actor("tk", "owner")
-result = engine.execute("start_task", {"title": "ontology 연결하기"}, owner)
+result = engine.execute(
+    "start_task",
+    {
+        "project": "tk-octo",
+        "branch": "feat/login",
+        "agent": "claude",
+        "title": "로그인",
+    },
+    owner,
+)
 
 result.status  # "executed"
-result.created["task"]  # "T-0001"
+result.created["task"]  # "tk-octo:feat/login"
 engine.query("Task")
-# [{"task_id": "T-0001", "title": "ontology 연결하기",
+# [{"task_id": "tk-octo:feat/login", "project": "tk-octo",
+#   "branch": "feat/login", "agent": "claude", "title": "로그인",
 #   "status": "open", "owner": "tk"}]
 engine.store.close()
 ```
 
-- 예시의 결과는 새로 만든 DB 에서 처음 실행했을 때의 값이다. 이미 `Task` 가 있는 DB 에서는 식별자가 이어지고 조회 결과에 앞선 `Task` 도 나온다.
+- 예시의 결과는 새로 만든 DB 에서 처음 실행했을 때의 값이다. 이미 `Task` 가 있는 DB 에서는 조회 결과에 앞선 `Task` 도 나온다.
 - object 는 python 객체가 아니라 dict 로 돌아오고, action 은 이름 문자열로 실행한다.
-- `tk-octo` 명령은 ontology 를 쓰지 않는다.
+- `tk-octo` 의 `/start-task` 가 `start_task` 로 Task 를 기록한다 (`docs/specs/work/start-task.md`). WORK 에서 ontology 를 쓰는 코드는 `src/tk_octo/work/tasks.py` 하나다.
 
 ## 데이터
 
 - 정의(`ontology.yaml`)와 데이터는 따로다. object 와 실행 기록은 엔진이 SQLite 파일 하나에 저장한다.
 - 엔진이 table 을 스스로 만든다. migration 파일은 없다.
-- DB 를 둘 위치는 정해지지 않았다. 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
+- `tk-octo` 의 DB 는 사용자당 하나다 (`docs/specs/work/start-task.md` 의 DB 절). 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
 - 엔진은 DB 경로의 모양으로 backend 를 고른다. 보통의 파일 경로는 SQLite 이고, `*.duckdb` 나 `postgresql://` 주소 같은 경로는 다른 backend 로 간다. `open_engine` 은 이 선택을 바꾸지 않는다. tk-octo 가 확인한 것은 SQLite 파일뿐이다.
-- 환경 변수 `NANO_ONTO_GRAPH` 는 backend 를 바꾸지 않는다. 값이 있으면 엔진은 경로로 고른 backend 를 그대로 쓰고, 그 옆에 graph 사본(LadybugDB)을 하나 더 두려 한다. `open_engine` 은 이를 막지 않는다. graph 용 패키지는 설치하지 않으므로 (`docs/specs/onto/engine.md`) 이 변수가 있으면 DB 를 열지 못한다.
+- 엔진은 환경 변수 `NANO_ONTO_GRAPH` 를 보고 DB 옆에 graph 사본(LadybugDB)을 두려 한다. `open_engine` 은 graph 경로를 비워 넘기므로, 이 변수가 있어도 graph 사본을 두지 않고 SQLite 파일 하나만 쓴다.
 
 ## 명령줄로 실행하기
 
@@ -104,7 +116,7 @@ export NANO_ONTO_DB=/tmp/octo.db
 
 uv run python -m tk_octo._vendor.nano_onto.cli validate
 uv run python -m tk_octo._vendor.nano_onto.cli init
-uv run python -m tk_octo._vendor.nano_onto.cli run start_task -p "title=Read the nano-onto source" --actor me --role owner
+uv run python -m tk_octo._vendor.nano_onto.cli run start_task -p project=demo -p branch=feat/readme -p agent=claude -p "title=Read the nano-onto source" --actor me --role owner
 uv run python -m tk_octo._vendor.nano_onto.cli query Task
 uv run python -m tk_octo._vendor.nano_onto.cli audit
 ```

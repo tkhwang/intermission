@@ -1,7 +1,9 @@
 """Tests for the tk-octo command.
 
 Each test runs the installed ``tk-octo`` entry point as a real process, the way a
-user would. They rely on POSIX signals and pseudo-terminals.
+user would. They rely on POSIX signals and pseudo-terminals. The one exception
+calls the message window itself: it interrupts a command between two steps,
+where a real Ctrl+C cannot be aimed.
 """
 
 import importlib.metadata
@@ -20,6 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import tk_octo
+from tk_octo import cli
 
 if TYPE_CHECKING:
     from tests.conftest import Sandbox
@@ -138,6 +141,14 @@ def test_help_names_the_command_and_the_exit_keys() -> None:
     assert result.returncode == 0
 
 
+def test_help_says_what_start_task_does_on_one_line() -> None:
+    result = run("--help")
+
+    [line] = [line for line in result.stdout.splitlines() if "/start-task" in line]
+    assert "agent" in line
+    assert "branch" in line
+
+
 @pytest.mark.parametrize(
     ("message", "quoted"),
     [
@@ -189,20 +200,31 @@ def test_last_line_without_a_newline_is_answered() -> None:
 
 
 @pytest.mark.parametrize(
-    ("installed", "in_pane", "reason"),
+    ("installed", "in_herdr", "reason"),
     [
-        pytest.param([], True, "herdr is not installed", id="no-herdr"),
-        pytest.param(["herdr", "workbranch"], False, "herdr pane", id="no-pane"),
+        pytest.param([], True, "Herdr is not installed", id="no-herdr"),
         pytest.param(
-            ["herdr"], True, "workbranch is not installed", id="no-workbranch"
+            ["hc", "workbranch"], True, "Herdr is not installed", id="no-herdr-app"
+        ),
+        pytest.param(
+            ["herdr-app", "workbranch"], True, "Herdr is not installed", id="no-hc"
+        ),
+        pytest.param(
+            ["herdr-app", "hc", "workbranch"],
+            False,
+            "Not in a Herdr terminal",
+            id="outside-herdr",
+        ),
+        pytest.param(
+            ["herdr-app", "hc"], True, "workbranch is not installed", id="no-workbranch"
         ),
     ],
 )
 def test_start_task_says_why_it_cannot_start_and_changes_nothing(
-    sandbox: "Sandbox", installed: list[str], in_pane: bool, reason: str
+    sandbox: "Sandbox", installed: list[str], in_herdr: bool, reason: str
 ) -> None:
     sandbox.install(*installed)
-    env = sandbox.env | ({"HERDR_ENV": "1"} if in_pane else {})
+    env = sandbox.env | ({"HC_TERMINAL_ID": "t1"} if in_herdr else {})
 
     result = run(stdin="/start-task fix the login bug\nhello\n", env=env)
 
@@ -308,3 +330,36 @@ def test_hints_work_where_readline_is_unavailable(tmp_path: Path) -> None:
     assert end == "\n"
     assert result.stderr == ""
     assert result.returncode == 0
+
+
+class Typed:
+    """A console that answers with the lines a user typed, then with no answer."""
+
+    def __init__(self, *lines: str) -> None:
+        self.lines = list(lines)
+        self.shown: list[str] = []
+
+    def show(self, text: str) -> None:
+        self.shown.append(text)
+
+    def ask(self, prompt: str) -> str:
+        if not self.lines:
+            raise cli.Cancelled
+        return self.lines.pop(0)
+
+
+def test_ctrl_c_between_two_steps_of_a_command_returns_to_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def interrupted(request: str, console: cli.Console) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setitem(cli.COMMANDS, "/start-task", interrupted)
+    console = Typed("/start-task fix the login bug", "hello")
+
+    cli.message_window(console)
+
+    [said, hint] = console.shown
+    assert "/start-task" in said
+    assert "interrupted" in said
+    assert_is_a_hint(hint + "\n", "hello")

@@ -11,10 +11,14 @@ from tk_octo.work import Cancelled, Console, run_start_task
 PROMPT = "> "
 # A command is named after the action it runs: start_task is /start-task.
 COMMANDS: dict[str, Callable[[str, Console], None]] = {"/start-task": run_start_task}
-USAGE = (
-    f"Commands: {', '.join(COMMANDS)}. "
-    "Press Ctrl+D (on Windows, Ctrl+Z then Enter) or Ctrl+C to exit."
-)
+EXIT_KEYS = "Press Ctrl+D (on Windows, Ctrl+Z then Enter) or Ctrl+C to exit."
+USAGE = f"Commands: {', '.join(COMMANDS)}. {EXIT_KEYS}"
+HELP = f"""\
+Open the message window, one message a line.
+
+  /start-task [what to do]  Start a coding agent on a branch, in a Herdr space.
+
+{EXIT_KEYS}"""
 
 
 class Terminal:
@@ -49,7 +53,7 @@ def message_window(console: Console) -> None:
 
     A message that names a command runs it with the text that follows the name.
     Any other message gets one line that says what can be typed. A blank line
-    gets no answer.
+    gets no answer. A command that Ctrl+C interrupts gives the prompt back.
     """
     while True:
         try:
@@ -60,7 +64,13 @@ def message_window(console: Console) -> None:
             continue
         name = message.split(maxsplit=1)[0]
         if name in COMMANDS:
-            COMMANDS[name](message.removeprefix(name).strip(), console)
+            try:
+                COMMANDS[name](message.removeprefix(name).strip(), console)
+            except KeyboardInterrupt:
+                # A command takes Ctrl+C at one of its questions as a cancellation,
+                # and Ctrl+C during an outside command as a failure of that command.
+                # This is Ctrl+C at any other moment.
+                console.show(f"{name} was interrupted.")
         elif name.startswith("/"):
             console.show(f'Unknown command "{name}". {USAGE}')
         else:
@@ -73,7 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="tk-octo",
         # The default formatter may break a line inside the name of a command.
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=f"Open the message window, one message a line.\n{USAGE}",
+        description=HELP,
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"

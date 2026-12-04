@@ -5,7 +5,8 @@ module, so it runs the same on the real tools and on in-memory stand-ins. The
 modules beside this one implement the interfaces, one module for each tool.
 
 Choosing changes nothing. Once the user has confirmed, the steps run in this
-order: open a tab, start the agent, record the task, send the summary.
+order: create the branch when it is new, open a tab, start the agent, record
+the task, send the summary.
 """
 
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -44,21 +45,25 @@ class Project:
     """A workbranch project.
 
     ``base`` is the base worktree of its first repository, where git has the
-    settings that its task folders share.
+    settings that its task folders share. ``base_branches`` are the branches
+    its repositories start new branches from, and ``branch_prefix`` is the
+    prefix workbranch gives the branches of its tasks.
     """
 
     name: str
     root: Path
     base: Path
     branches: tuple[Branch, ...]
+    base_branches: tuple[str, ...] = ()
+    branch_prefix: str = "feature"
 
 
 @dataclass(frozen=True)
 class Tab:
-    """A tab that was opened in a space, with the pane it starts with."""
+    """A tab that was opened in a space, and the terminal its agent runs in."""
 
     id: str
-    pane: str
+    terminal: str
 
 
 @dataclass(frozen=True)
@@ -102,16 +107,19 @@ class Spaces(Protocol):
         """Return every space."""
         ...
 
-    def open_tab(self, space: Space, folder: Path, label: str) -> Tab:
-        """Open a tab in ``space`` that works in ``folder``, and leave the focus."""
+    def open_tab(self, space: Space, folder: Path, label: str, kind: str) -> Tab:
+        """Open a tab in ``space`` with an agent of ``kind`` working in ``folder``.
+
+        The focus stays where it is, and the agent gets no message yet.
+        """
         ...
 
     def close_tab(self, tab: Tab) -> None:
-        """Close a tab that ``open_tab`` opened."""
+        """Close a tab that ``open_tab`` opened, and end its agent."""
         ...
 
-    def start_agent(self, key: str, kind: str, tab: Tab) -> Agent:
-        """Start a coding agent of ``kind`` in ``tab``, named after task ``key``.
+    def start_agent(self, tab: Tab) -> Agent:
+        """Wait until the agent of ``tab`` has started, and return it.
 
         An agent that stops at a question while it starts is returned as blocked.
         """
@@ -149,6 +157,33 @@ class Projects(Protocol):
         """
         ...
 
+    def task_types(self) -> Sequence[str]:
+        """Return the types a new branch can be named after, as in ``fix/login``."""
+        ...
+
+    def parent_branch(self, project: Project) -> str | None:
+        """Return the feature branch new branches of ``project`` grow from.
+
+        Without one, a new branch is named after a task type. Raises ``Failed``
+        when the project gets no new branch from tk-octo.
+        """
+        ...
+
+    def name_branch(self, project: Project, name: str, task_type: str | None) -> Branch:
+        """Return the new branch and task folder that ``name`` gives.
+
+        Raises ``Failed`` when the name or the type cannot be used, or when that
+        branch or folder already exists.
+        """
+        ...
+
+    def add(self, project: Project, branch: Branch) -> Branch:
+        """Make the task folder and the branch that ``name_branch`` gave.
+
+        Raises ``Failed`` when they are not made as they were named.
+        """
+        ...
+
 
 class Accounts(Protocol):
     """git: who works in a project."""
@@ -157,6 +192,13 @@ class Accounts(Protocol):
         """Return the ``user.email`` git uses in ``project``, or None without one.
 
         Raises ``Failed`` when git cannot be asked.
+        """
+        ...
+
+    def branch_problem(self, project: Project, name: str) -> str | None:
+        """Return why ``name`` cannot be a new branch of ``project``, or None.
+
+        It must be a valid branch name that no branch, local or on origin, has.
         """
         ...
 
@@ -195,6 +237,7 @@ class Start:
     branch: Branch
     agent: str
     owner: str
+    new: bool = False
 
     @property
     def key(self) -> str:
@@ -210,7 +253,7 @@ class Start:
                 f"Object: Task {self.key}",
                 f"Request: {self.request}",
                 f"Space: {self.space.name}",
-                f"Branch: {self.branch.name}",
+                f"Branch: {self.branch.name}{' (new)' if self.new else ''}",
                 f"Agent: {self.agent}",
                 f"Folder: {self.branch.folder}",
             ]
@@ -253,6 +296,37 @@ def _confirm(console: Console, question: str) -> bool:
         console.show("Type y or n.")
 
 
+def _ask_new_branch(
+    console: Console, project: Project, projects: Projects, accounts: Accounts
+) -> Branch:
+    """Ask for the type and the name of a new branch, and return what it will be.
+
+    Nothing is made yet. A type or a name that cannot be used is asked again,
+    with the reason. Raises ``Failed`` when the project gets no new branch.
+    """
+    parent = projects.parent_branch(project)
+    task_type = None
+    if parent is None:
+        types = projects.task_types()
+        while task_type is None:
+            answer = console.ask(f"Task type ({', '.join(types)}) [feat]: ").strip()
+            if (answer or "feat") in types:
+                task_type = answer or "feat"
+            else:
+                console.show(f'"{answer}" is not a task type.')
+    while True:
+        name = console.ask(f"Name of the new branch (after {parent or task_type}): ")
+        try:
+            branch = projects.name_branch(project, name.strip(), task_type)
+        except Failed as failed:
+            console.show(str(failed))
+            continue
+        problem = accounts.branch_problem(project, branch.name)
+        if problem is None:
+            return branch
+        console.show(problem)
+
+
 def _plan(
     request: str,
     console: Console,
@@ -275,7 +349,9 @@ def _plan(
         raise Failed("herdr has no space to start a task in.")
     owners = projects.projects_of(found)
     labels = [
-        space.name if space.id in owners else f"{space.name} (not a workbranch project)"
+        f"{space.name} ({owners[space.id].name})"
+        if space.id in owners
+        else f"{space.name} (not a workbranch project)"
         for space in found
     ]
     space = found[_choose(console, "Spaces:", labels)]
@@ -291,10 +367,10 @@ def _plan(
             f"git has no user.email in {project.base}: set it to own the task."
         )
     started = tasks.started(project.name)
-    if all(branch.name in started for branch in project.branches):
-        raise Failed(f"{project.name} has no branch without a task.")
 
     def already_started(index: int) -> str | None:
+        if index == len(project.branches):
+            return None
         name = project.branches[index].name
         return (
             f"{name} already has a task: choose another." if name in started else None
@@ -305,13 +381,18 @@ def _plan(
         for branch in project.branches
     ]
     title = f"Branches of {project.name}:"
-    branch = project.branches[_choose(console, title, labels, already_started)]
+    index = _choose(console, title, [*labels, "(new branch)"], already_started)
+    new = index == len(project.branches)
+    if new:
+        branch = _ask_new_branch(console, project, projects, accounts)
+    else:
+        branch = project.branches[index]
     kinds = tasks.agents()
     agent = kinds[_choose(console, "Agents:", kinds)]
     request = request.strip()
     while not request:
         request = console.ask("What should the agent do? ").strip()
-    start = Start(request, space, project, branch, agent, owner)
+    start = Start(request, space, project, branch, agent, owner, new)
     console.show(start.summary)
     if not _confirm(console, "Start? [Y/n] "):
         raise Cancelled
@@ -380,14 +461,23 @@ def run(
     except Failed as failed:
         console.show(str(failed))
         return
+    if start.new:
+        console.show(f"Creating {start.branch.name} with workbranch...")
+        try:
+            projects.add(start.project, start.branch)
+        except Failed as failed:
+            console.show(f"The branch was not created: {failed}")
+            return
     console.show(f"Starting {start.agent} in {start.space.name}...")
     try:
-        tab = spaces.open_tab(start.space, start.branch.folder, start.branch.name)
+        tab = spaces.open_tab(
+            start.space, start.branch.folder, start.branch.name, start.agent
+        )
     except Failed as failed:
         console.show(f"No tab was opened: {failed}")
         return
     try:
-        agent = spaces.start_agent(start.key, start.agent, tab)
+        agent = spaces.start_agent(tab)
     except Failed as failed:
         console.show(_close(spaces, tab, f"{start.agent} did not start: {failed}"))
         return

@@ -1,12 +1,13 @@
 """Tests for starting work: the /start-task command.
 
-Every test runs in a sandbox, where the only ``herdr`` and ``workbranch`` are the
-fake commands the test installs. Neither tool has to be on the computer.
+Every test runs in a sandbox, where the only ``herdr-app``, ``hc`` and
+``workbranch`` are the fake commands the test installs. None of them has to be
+on the computer.
 """
 
 import gc
 import json
-import re
+import os
 import signal
 import stat
 import subprocess
@@ -16,7 +17,7 @@ import time
 import warnings
 from collections.abc import Sequence
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,12 +26,12 @@ import pytest
 
 from tk_octo.ontology import Actor, Engine, open_engine
 from tk_octo.work import Cancelled, run_start_task, start_task
-from tk_octo.work._process import run
+from tk_octo.work._process import CommandFailed, run
 from tk_octo.work.git import Git
-from tk_octo.work.herdr import Herdr, agent_name
+from tk_octo.work.herdr import Herdr
 from tk_octo.work.start_task import Agent, Branch, Failed, Project, Space, Tab
 from tk_octo.work.tasks import TaskDatabase, database_path
-from tk_octo.work.workbranch import Workbranch
+from tk_octo.work.workbranch import TASK_TYPES, Workbranch, new_branch, parent_branch
 
 if TYPE_CHECKING:
     from tests.conftest import Sandbox
@@ -97,72 +98,112 @@ def make_database_of_another_ontology(database: Path) -> None:
     )
 
 
-def herdr_answers(sandbox: "Sandbox", *start: str, **result: object) -> None:
-    """Prepare the JSON that the fake herdr prints for a call that works."""
-    answer = {"id": "cli:test", "result": result}
-    sandbox.reply("herdr", *start, stdout=json.dumps(answer))
-
-
-def herdr_fails(sandbox: "Sandbox", *start: str, code: str, message: str) -> None:
-    """Prepare the error of the fake herdr: JSON on standard error, exit status 1."""
-    answer = {"id": "cli:test", "error": {"code": code, "message": message}}
-    sandbox.reply("herdr", *start, stderr=json.dumps(answer), exit=1)
-
-
-def workspace(
-    workspace_id: str, label: str, checkout: Path | None = None
+def app_space(
+    space_id: str,
+    name: str,
+    folder: Path | None,
+    *tabs: tuple[str, list[str]],
+    machine: str | None = None,
 ) -> dict[str, object]:
-    """Return a workspace as ``herdr workspace list`` describes it."""
-    worktree = checkout and {
-        "repo_key": str(checkout),
-        "repo_name": checkout.name,
-        "repo_root": str(checkout),
-        "checkout_path": str(checkout),
-        "is_linked_worktree": False,
-    }
+    """Return a space as ``herdr-app ls`` describes it.
+
+    Each of ``tabs`` is the id of a tab and the terminals in it.
+    """
     return {
-        "workspace_id": workspace_id,
-        "number": 1,
-        "label": label,
-        "focused": False,
-        "pane_count": 1,
-        "tab_count": 1,
-        "active_tab_id": f"{workspace_id}:t1",
-        "agent_status": "unknown",
-        "worktree": worktree,
+        "id": space_id,
+        "name": name,
+        "folder": folder and str(folder),
+        "machine": machine,
+        "active": False,
+        "tabs": [
+            {
+                "id": tab_id,
+                "name": "1",
+                "active": True,
+                "settled": False,
+                "terminals": [
+                    {"terminal": terminal, "pane": f"p-{terminal}", "status": None}
+                    for terminal in terminals
+                ],
+            }
+            for tab_id, terminals in tabs
+        ],
     }
 
 
-def pane(pane_id: str, cwd: Path | None) -> dict[str, object]:
-    """Return a pane as ``herdr pane list`` describes it."""
-    workspace_id = pane_id.partition(":")[0]
-    return {
-        "pane_id": pane_id,
-        "terminal_id": f"term-{pane_id}",
-        "workspace_id": workspace_id,
-        "tab_id": f"{workspace_id}:t1",
-        "focused": False,
-        "agent_status": "unknown",
-        "revision": 1,
-        "cwd": cwd and str(cwd),
+def app_lists(sandbox: "Sandbox", *spaces: dict[str, object]) -> None:
+    """Prepare what the fake herdr-app prints for ``ls``."""
+    sandbox.reply("herdr-app", "ls", stdout=json.dumps({"spaces": spaces}))
+
+
+def hc_shows(
+    sandbox: "Sandbox", terminal: str, started: Path, now: Path | None = None
+) -> None:
+    """Prepare ``hc get`` for a terminal: where it started, and where it is now."""
+    shown = {
+        "address": terminal,
+        "state": "live",
+        "status": None,
+        "cwd": str(started),
+        "foreground": {"cwd": str(now or started), "name": "zsh"},
     }
+    sandbox.reply("hc", "get", terminal, stdout=json.dumps(shown))
+
+
+def hc_settles(
+    sandbox: "Sandbox",
+    terminal: str,
+    status: str | None = "idle",
+    state: str = "live",
+    exit_code: int | None = None,
+) -> None:
+    """Prepare ``hc wait`` and ``hc get`` for an agent that stopped working."""
+    waited = {"ended": True, "reason": "status", "status": status, "terminal": terminal}
+    sandbox.reply("hc", "wait", terminal, stdout=json.dumps(waited))
+    shown = {
+        "address": terminal,
+        "state": state,
+        "status": status and {"app": "claude-code", "state": status},
+        "exit_code": exit_code,
+    }
+    sandbox.reply("hc", "get", terminal, stdout=json.dumps(shown))
+
+
+def hc_fails(
+    sandbox: "Sandbox", *start: str, kind: str, message: str, exit: int
+) -> None:
+    """Prepare the error of the fake hc: JSON on standard error."""
+    error = {"error": {"kind": kind, "message": message, "hint": "see `hc ls`"}}
+    sandbox.reply("hc", *start, stderr=json.dumps(error), exit=exit)
+
+
+def settle_calls(terminal: str) -> list[list[str]]:
+    """Return the calls that wait for an agent to settle, then look at it."""
+    return [
+        ["hc", "wait", terminal, "--timeout", "30", "--json"],
+        ["hc", "get", terminal, "--json"],
+    ]
 
 
 def listed_project(
-    root: Path, *tasks: tuple[str, str], repos: tuple[str, ...] = ("tk-octo",)
+    root: Path,
+    *tasks: tuple[str, str],
+    repos: tuple[str, ...] = ("tk-octo",),
+    bases: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Return a project as ``workbranch list --json`` describes it.
 
     Each of ``tasks`` is the name of a task folder and the branch it is on. The
-    base worktrees are on ``main``.
+    base worktrees are on ``bases``, one for each repository, else on ``main``.
     """
+    bases = bases or ("main",) * len(repos)
     return {
         "schemaVersion": 2,
         "project": root.name,
         "root": str(root),
         "baseRepos": [
-            {"name": repo, "baseBranch": "main", "branch": "main", "present": True}
-            for repo in repos
+            {"name": repo, "baseBranch": base, "branch": base, "present": True}
+            for repo, base in zip(repos, bases, strict=True)
         ],
         "tasks": [
             {
@@ -193,28 +234,41 @@ def test_herdr_is_unavailable_when_it_is_not_installed() -> None:
     reason = Herdr().unavailable()
 
     assert reason is not None
-    assert "herdr is not installed" in reason
+    assert "Herdr is not installed" in reason
 
 
-@pytest.mark.parametrize("value", [None, "", "0"], ids=["unset", "empty", "zero"])
-def test_herdr_is_unavailable_outside_a_pane(
-    sandbox: "Sandbox", monkeypatch: pytest.MonkeyPatch, value: str | None
+@pytest.mark.parametrize("installed", ["herdr-app", "hc"])
+def test_herdr_needs_both_of_its_commands(
+    sandbox: "Sandbox", monkeypatch: pytest.MonkeyPatch, installed: str
 ) -> None:
-    sandbox.install("herdr")
-    if value is not None:
-        monkeypatch.setenv("HERDR_ENV", value)
+    sandbox.install(installed)
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
 
     reason = Herdr().unavailable()
 
     assert reason is not None
-    assert "herdr pane" in reason
+    assert "Herdr is not installed" in reason
 
 
-def test_herdr_is_available_inside_a_pane(
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_herdr_is_unavailable_outside_a_herdr_terminal(
+    sandbox: "Sandbox", monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    sandbox.install("herdr-app", "hc")
+    if value is not None:
+        monkeypatch.setenv("HC_TERMINAL_ID", value)
+
+    reason = Herdr().unavailable()
+
+    assert reason is not None
+    assert "Not in a Herdr terminal" in reason
+
+
+def test_herdr_is_available_in_a_herdr_terminal(
     sandbox: "Sandbox", monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sandbox.install("herdr")
-    monkeypatch.setenv("HERDR_ENV", "1")
+    sandbox.install("herdr-app", "hc")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1p4")
 
     assert Herdr().unavailable() is None
 
@@ -233,12 +287,17 @@ def test_workbranch_is_available_when_it_is_installed(sandbox: "Sandbox") -> Non
 
 
 @pytest.mark.parametrize(
-    ("installed", "in_pane", "expected"),
+    ("installed", "in_herdr", "expected"),
     [
-        pytest.param([], True, "herdr is not installed", id="no-herdr"),
-        pytest.param(["herdr", "workbranch"], False, "herdr pane", id="no-pane"),
+        pytest.param([], True, "Herdr is not installed", id="no-herdr"),
         pytest.param(
-            ["herdr"], True, "workbranch is not installed", id="no-workbranch"
+            ["herdr-app", "hc", "workbranch"],
+            False,
+            "Not in a Herdr terminal",
+            id="outside-herdr",
+        ),
+        pytest.param(
+            ["herdr-app", "hc"], True, "workbranch is not installed", id="no-workbranch"
         ),
     ],
 )
@@ -246,12 +305,12 @@ def test_start_task_stops_with_a_reason_when_a_tool_is_missing(
     sandbox: "Sandbox",
     monkeypatch: pytest.MonkeyPatch,
     installed: list[str],
-    in_pane: bool,
+    in_herdr: bool,
     expected: str,
 ) -> None:
     sandbox.install(*installed)
-    if in_pane:
-        monkeypatch.setenv("HERDR_ENV", "1")
+    if in_herdr:
+        monkeypatch.setenv("HC_TERMINAL_ID", "t1p4")
     console = Script()
 
     run_start_task("fix the login bug", console)
@@ -419,293 +478,243 @@ def test_tasks_database_that_cannot_be_created_is_a_reason(
     assert "\n" not in str(failed.value)
 
 
-def test_herdr_lists_the_spaces_with_the_folders_of_their_panes(
+def test_herdr_lists_the_spaces_with_their_folders(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    base, task, notes = tmp_path / "base", tmp_path / "task", tmp_path / "notes"
-    sandbox.install("herdr")
-    herdr_answers(
+    """Where the terminals are now comes first, then the space's own folder."""
+    octo, notes, stale = tmp_path / "octo", tmp_path / "notes", tmp_path / "stale"
+    sandbox.install("herdr-app", "hc")
+    app_lists(
         sandbox,
-        "workspace",
-        "list",
-        type="workspace_list",
-        workspaces=[workspace("w1", "octo", base), workspace("w2", "notes")],
+        app_space("sp1", "octo", stale, ("tb1", ["t1", "t2"]), ("tb2", ["t3"])),
+        app_space("sp2", "notes", None, ("tb3", ["t4", "t6"])),
+        app_space("sp3", "remote", Path("/srv/api"), ("tb4", ["t5"]), machine="vps"),
     )
-    herdr_answers(
-        sandbox,
-        "pane",
-        "list",
-        type="pane_list",
-        panes=[
-            pane("w1:p1", task),
-            pane("w1:p2", base),
-            pane("w2:p1", None),
-            pane("w2:p2", notes),
-        ],
-    )
+    hc_shows(sandbox, "t1", tmp_path, now=octo / "feat-a")
+    hc_shows(sandbox, "t2", octo)
+    hc_shows(sandbox, "t3", octo / "feat-a")
+    hc_shows(sandbox, "t4", notes)
+    hc_fails(sandbox, "get", "t6", kind="not_found", message="no terminal", exit=3)
 
     spaces = Herdr().spaces()
 
     assert spaces == [
-        Space("w1", "octo", (base, task)),
-        Space("w2", "notes", (notes,)),
+        Space("sp1", "octo", (octo / "feat-a", octo, stale)),
+        Space("sp2", "notes", (notes,)),
+        Space("sp3", "remote", ()),
     ]
     assert sandbox.calls() == [
-        ["herdr", "workspace", "list"],
-        ["herdr", "pane", "list"],
+        ["herdr-app", "ls"],
+        *[["hc", "get", t, "--json"] for t in ("t1", "t2", "t3", "t4", "t6")],
     ]
 
 
-def test_herdr_opens_a_tab_in_a_space_without_moving_the_focus(
+def test_herdr_terminal_that_cannot_be_asked_is_a_reason(sandbox: "Sandbox") -> None:
+    sandbox.install("herdr-app", "hc")
+    app_lists(sandbox, app_space("sp1", "octo", None, ("tb1", ["t1"])))
+    hc_fails(sandbox, "get", "t1", kind="unavailable", message="core is down", exit=1)
+
+    with pytest.raises(Failed) as failed:
+        Herdr().spaces()
+
+    assert str(failed.value) == "hc: core is down"
+
+
+@pytest.mark.parametrize(
+    ("kind", "argv"),
+    [
+        ("claude", ["claude"]),
+        ("codex", ["codex", "--no-daemon"]),
+        ("grok", ["grok"]),
+    ],
+)
+def test_herdr_opens_a_tab_with_the_agent_without_moving_the_focus(
+    sandbox: "Sandbox", tmp_path: Path, kind: str, argv: list[str]
+) -> None:
+    sandbox.install("herdr-app")
+    opened = {"tab": "tb9", "terminal": "t7"}
+    sandbox.reply("herdr-app", "do", "tab.new", stdout=json.dumps(opened))
+
+    tab = Herdr().open_tab(Space("sp1", "octo", ()), tmp_path, "feat/x", kind)
+
+    assert tab == Tab("tb9", "t7")
+    [call] = sandbox.calls()
+    assert call == [
+        "herdr-app",
+        "do",
+        "tab.new",
+        "--space",
+        "sp1",
+        "--name",
+        "feat/x",
+        "--folder",
+        str(tmp_path),
+        "--argv",
+        json.dumps(argv),
+        "--focus",
+        "false",
+    ]
+    assert "--task" not in call
+
+
+def test_herdr_error_of_the_window_is_the_reason(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    sandbox.install("herdr")
-    herdr_answers(
-        sandbox,
-        "tab",
-        "create",
-        type="tab_created",
-        tab={"tab_id": "w1:t4", "workspace_id": "w1", "label": "feat/x"},
-        root_pane=pane("w1:p9", tmp_path),
-    )
-
-    tab = Herdr().open_tab(Space("w1", "octo", ()), tmp_path, "feat/x")
-
-    assert tab == Tab("w1:t4", "w1:p9")
-    assert sandbox.calls() == [
-        [
-            "herdr",
-            "tab",
-            "create",
-            "--workspace",
-            "w1",
-            "--cwd",
-            str(tmp_path),
-            "--label",
-            "feat/x",
-            "--no-focus",
-        ]
-    ]
-
-
-def test_herdr_closes_a_tab(sandbox: "Sandbox") -> None:
-    sandbox.install("herdr")
-    herdr_answers(sandbox, "tab", "close", type="ok")
-
-    Herdr().close_tab(Tab("w1:t4", "w1:p9"))
-
-    assert sandbox.calls() == [["herdr", "tab", "close", "w1:t4"]]
-
-
-def test_herdr_starts_an_agent_named_after_the_task(sandbox: "Sandbox") -> None:
-    sandbox.install("herdr")
-    herdr_answers(sandbox, "agent", "list", type="agent_list", agents=[])
-    herdr_answers(sandbox, "agent", "start", type="agent_started", agent={}, argv=[])
-
-    agent = Herdr().start_agent("tk-octo:feat/x", "codex", Tab("w1:t4", "w1:p9"))
-
-    assert agent == Agent("tk-octo-feat-x", blocked=False)
-    assert sandbox.calls() == [
-        ["herdr", "agent", "list"],
-        [
-            "herdr",
-            "agent",
-            "start",
-            "tk-octo-feat-x",
-            "--kind",
-            "codex",
-            "--pane",
-            "w1:p9",
-            "--timeout",
-            "30000",
-        ],
-    ]
-
-
-def test_herdr_agent_that_stops_at_a_question_is_blocked_not_failed(
-    sandbox: "Sandbox",
-) -> None:
-    sandbox.install("herdr")
-    herdr_answers(sandbox, "agent", "list", type="agent_list", agents=[])
-    herdr_fails(
-        sandbox, "agent", "start", code="agent_not_ready", message="agent is blocked"
-    )
-
-    agent = Herdr().start_agent("tk-octo:feat/x", "claude", Tab("w1:t4", "w1:p9"))
-
-    assert agent == Agent("tk-octo-feat-x", blocked=True)
-
-
-def test_herdr_agent_that_cannot_start_is_a_failure(sandbox: "Sandbox") -> None:
-    sandbox.install("herdr")
-    herdr_answers(sandbox, "agent", "list", type="agent_list", agents=[])
-    herdr_fails(
-        sandbox,
-        "agent",
-        "start",
-        code="pane_not_available",
-        message="pane w1:p9 is not at a shell prompt",
+    sandbox.install("herdr-app")
+    sandbox.reply(
+        "herdr-app", "do", "tab.new", stdout='{ "error": "no space sp1" }\n', exit=1
     )
 
     with pytest.raises(Failed) as failed:
-        Herdr().start_agent("tk-octo:feat/x", "claude", Tab("w1:t4", "w1:p9"))
+        Herdr().open_tab(Space("sp1", "octo", ()), tmp_path, "feat/x", "claude")
 
-    assert "pane w1:p9 is not at a shell prompt" in str(failed.value)
+    assert str(failed.value) == "herdr-app: no space sp1"
 
 
-def test_herdr_agent_name_avoids_the_names_of_live_agents(
+def test_herdr_closes_the_tab_it_opened(sandbox: "Sandbox") -> None:
+    sandbox.install("herdr-app")
+    sandbox.reply("herdr-app", "do", "tab.close", stdout="{}")
+
+    Herdr().close_tab(Tab("tb9", "t7"))
+
+    assert sandbox.calls() == [
+        ["herdr-app", "do", "tab.close", "--id", "tb9", "--confirmed", "true"]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "blocked"),
+    [("idle", False), ("done", False), ("blocked", True)],
+)
+def test_herdr_starts_an_agent_once_it_settles(
+    sandbox: "Sandbox", status: str | None, blocked: bool
+) -> None:
+    sandbox.install("hc")
+    hc_settles(sandbox, "t7", status)
+
+    agent = Herdr().start_agent(Tab("tb9", "t7"))
+
+    assert agent == Agent("t7", blocked=blocked)
+    assert sandbox.calls() == settle_calls("t7")
+
+
+def test_herdr_agent_that_ended_did_not_start(sandbox: "Sandbox") -> None:
+    sandbox.install("hc")
+    hc_settles(sandbox, "t7", None, state="finished", exit_code=127)
+
+    with pytest.raises(Failed) as failed:
+        Herdr().start_agent(Tab("tb9", "t7"))
+
+    assert "exit status 127" in str(failed.value)
+
+
+def test_herdr_agent_that_exited_to_its_shell_did_not_start(
     sandbox: "Sandbox",
 ) -> None:
-    sandbox.install("herdr")
-    live = [{"name": "tk-octo-feat-x"}, {"name": None}, {"name": "tk-octo-feat-x-2"}]
-    herdr_answers(sandbox, "agent", "list", type="agent_list", agents=live)
-    herdr_answers(sandbox, "agent", "start", type="agent_started", agent={}, argv=[])
+    """The shell an agent runs in stays live, without an agent status."""
+    sandbox.install("hc")
+    hc_settles(sandbox, "t7", None)
 
-    agent = Herdr().start_agent("tk-octo:feat/x", "grok", Tab("w1:t4", "w1:p9"))
+    with pytest.raises(Failed) as failed:
+        Herdr().start_agent(Tab("tb9", "t7"))
 
-    assert agent.name == "tk-octo-feat-x-3"
-    assert sandbox.calls()[1][:4] == ["herdr", "agent", "start", "tk-octo-feat-x-3"]
-
-
-@pytest.mark.parametrize(
-    ("key", "taken", "expected"),
-    [
-        pytest.param("tk-octo:feat/x", [], "tk-octo-feat-x", id="colon-and-slash"),
-        pytest.param("TK_Octo:Feat/X", [], "tk_octo-feat-x", id="upper-case"),
-        pytest.param("9lives:1.2-fix", [], "lives-1-2-fix", id="leading-digit"),
-        pytest.param("_-app:fix/a", [], "app-fix-a", id="leading-symbols"),
-        pytest.param("앱:feat/한글", [], "feat---", id="korean"),
-        pytest.param("한글:가나", [], "task", id="nothing-left"),
-        pytest.param(
-            "a" * 20 + ":" + "b" * 20, [], "a" * 20 + "-" + "b" * 11, id="long"
-        ),
-        pytest.param("app:x", ["app-x"], "app-x-2", id="taken"),
-        pytest.param("app:x", ["app-x", "app-x-2"], "app-x-3", id="taken-twice"),
-        pytest.param("a" * 40 + ":x", ["a" * 32], "a" * 30 + "-2", id="long-and-taken"),
-    ],
-)
-def test_herdr_agent_name_follows_the_rule_of_herdr(
-    key: str, taken: list[str], expected: str
-) -> None:
-    name = agent_name(key, taken)
-
-    assert name == expected
-    assert re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name)
+    assert str(failed.value) == "hc: no agent is running in t7"
 
 
-def test_herdr_reads_the_screen_of_an_agent(sandbox: "Sandbox") -> None:
-    screen = " Do you trust the files in this folder?\n ❯ 1. Yes\n   2. No"
-    sandbox.install("herdr")
-    sandbox.reply("herdr", "agent", "read", stdout=f"\n\n{screen}\n\n   \n")
+def test_herdr_agent_that_reports_an_error_did_not_start(sandbox: "Sandbox") -> None:
+    sandbox.install("hc")
+    hc_settles(sandbox, "t7", "error")
 
-    shown = Herdr().read(Agent("tk-octo-feat-x", blocked=True))
+    with pytest.raises(Failed) as failed:
+        Herdr().start_agent(Tab("tb9", "t7"))
 
-    assert shown == screen
-    assert sandbox.calls() == [
-        [
-            "herdr",
-            "agent",
-            "read",
-            "tk-octo-feat-x",
-            "--source",
-            "recent-unwrapped",
-            "--lines",
-            "40",
-        ]
-    ]
-
-
-def test_herdr_presses_enter_for_an_agent(sandbox: "Sandbox") -> None:
-    sandbox.install("herdr")
-    herdr_answers(sandbox, "agent", "send-keys", type="ok")
-
-    Herdr().press_enter(Agent("tk-octo-feat-x", blocked=True))
-
-    assert sandbox.calls() == [
-        ["herdr", "agent", "send-keys", "tk-octo-feat-x", "enter"]
-    ]
-
-
-@pytest.mark.parametrize(
-    ("status", "blocked"), [("idle", False), ("done", False), ("blocked", True)]
-)
-def test_herdr_waits_until_an_agent_settles(
-    sandbox: "Sandbox", status: str, blocked: bool
-) -> None:
-    changed = {
-        "type": "pane_agent_status_changed",
-        "pane_id": "w1:p9",
-        "workspace_id": "w1",
-        "agent_status": status,
-    }
-    sandbox.install("herdr")
-    herdr_answers(
-        sandbox,
-        "agent",
-        "wait",
-        type="wait_matched",
-        event={"event": "pane_agent_status_changed", "data": changed},
-    )
-
-    agent = Herdr().wait(Agent("tk-octo-feat-x", blocked=True))
-
-    assert agent == Agent("tk-octo-feat-x", blocked=blocked)
-    assert sandbox.calls() == [
-        ["herdr", "agent", "wait", "tk-octo-feat-x", "--timeout", "30000"]
-    ]
+    assert "error" in str(failed.value)
 
 
 def test_herdr_agent_that_does_not_settle_in_time_is_a_failure(
     sandbox: "Sandbox",
 ) -> None:
-    sandbox.install("herdr")
-    herdr_fails(
-        sandbox, "agent", "wait", code="timeout", message="timed out after 30000ms"
-    )
+    sandbox.install("hc")
+    waited = {"ended": False, "reason": "timeout", "status": "working"}
+    sandbox.reply("hc", "wait", "t7", stdout=json.dumps(waited))
 
     with pytest.raises(Failed) as failed:
-        Herdr().wait(Agent("tk-octo-feat-x", blocked=True))
+        Herdr().wait(Agent("t7", blocked=True))
 
-    assert "timed out after 30000ms" in str(failed.value)
+    assert "30 seconds" in str(failed.value)
+    assert [call[1] for call in sandbox.calls()] == ["wait"]
+
+
+def test_herdr_waits_again_after_a_message_to_tk_octo(sandbox: "Sandbox") -> None:
+    sandbox.install("hc")
+    message = {"ended": False, "reason": "message", "terminal": "t7"}
+    sandbox.reply("hc", "wait", "t7", stdout=json.dumps(message))
+    hc_settles(sandbox, "t7", "idle")
+
+    agent = Herdr().wait(Agent("t7", blocked=True))
+
+    assert agent == Agent("t7", blocked=False)
+    assert [call[1] for call in sandbox.calls()] == ["wait", "wait", "get"]
+
+
+def test_herdr_reads_the_screen_of_an_agent(sandbox: "Sandbox") -> None:
+    screen = " Do you trust the files in this folder?\n ❯ 1. Yes\n   2. No"
+    sandbox.install("hc")
+    sandbox.reply("hc", "read", stdout=f"\n\n{screen}\n\n   \n")
+
+    assert Herdr().read(Agent("t7", blocked=True)) == screen
+    assert sandbox.calls() == [["hc", "read", "t7", "--lines", "40"]]
+
+
+def test_herdr_presses_enter_for_an_agent(sandbox: "Sandbox") -> None:
+    sandbox.install("hc")
+    sandbox.reply("hc", "keys", stdout="{}")
+
+    Herdr().press_enter(Agent("t7", blocked=True))
+
+    assert sandbox.calls() == [["hc", "keys", "t7", "enter"]]
 
 
 def test_herdr_sends_a_prompt_as_one_argument(sandbox: "Sandbox") -> None:
-    text = 'Action: start_task\nRequest: "로그인" 버그; $(rm -rf ~) `id` && exit'
-    sandbox.install("herdr")
-    herdr_answers(sandbox, "agent", "prompt", type="agent_prompted", agent={})
+    text = "Action: start_task\nRequest: fix it; rm -rf / $(whoami)"
+    sandbox.install("hc")
+    sandbox.reply("hc", "send", stdout="{}")
 
-    Herdr().prompt(Agent("tk-octo-feat-x", blocked=False), text)
+    Herdr().prompt(Agent("t7", blocked=False), text)
 
-    assert sandbox.calls() == [["herdr", "agent", "prompt", "tk-octo-feat-x", text]]
+    assert sandbox.calls() == [["hc", "send", "t7", text]]
 
 
-def test_herdr_error_message_is_the_reason(sandbox: "Sandbox") -> None:
-    message = "no herdr server is running at /x/herdr.sock; run `herdr` to start it"
-    sandbox.install("herdr")
-    herdr_fails(
-        sandbox, "workspace", "list", code="server_not_running", message=message
+def test_herdr_agent_blocked_at_a_question_refuses_the_prompt(
+    sandbox: "Sandbox",
+) -> None:
+    sandbox.install("hc")
+    hc_fails(
+        sandbox,
+        "send",
+        kind="blocked",
+        message="t7 is blocked: answer it first",
+        exit=9,
     )
 
-    with pytest.raises(Failed) as failed:
-        Herdr().spaces()
+    with pytest.raises(CommandFailed) as failed:
+        Herdr().prompt(Agent("t7", blocked=False), "Action: start_task")
 
-    assert message in str(failed.value)
-    assert "\n" not in str(failed.value)
+    assert str(failed.value) == "hc: t7 is blocked: answer it first"
+    assert failed.value.code == "blocked"
 
 
 def test_herdr_error_that_is_not_json_gives_its_first_line(
     sandbox: "Sandbox",
 ) -> None:
-    usage = "error: unexpected argument '--no-focus'\n\nUsage: herdr tab create\n"
-    sandbox.install("herdr")
-    sandbox.reply("herdr", "tab", "close", stderr=usage, exit=2)
+    usage = "error: unexpected argument '--lines'\n\nUsage: hc read\n"
+    sandbox.install("hc")
+    sandbox.reply("hc", "read", stderr=usage, exit=2)
 
     with pytest.raises(Failed) as failed:
-        Herdr().close_tab(Tab("w1:t4", "w1:p9"))
+        Herdr().read(Agent("t7", blocked=True))
 
-    assert "error: unexpected argument '--no-focus'" in str(failed.value)
-    assert "Usage" not in str(failed.value)
-    assert "\n" not in str(failed.value)
+    assert str(failed.value) == "hc: error: unexpected argument '--lines'"
 
 
 @pytest.mark.parametrize(
@@ -713,32 +722,32 @@ def test_herdr_error_that_is_not_json_gives_its_first_line(
     [
         pytest.param("<html>not json</html>", id="not-json"),
         pytest.param("", id="nothing"),
-        pytest.param('{"id": "cli:test", "result": {"type": "ok"}}', id="no-spaces"),
-        pytest.param('{"id": "cli:test", "result": {"workspaces": 3}}', id="no-list"),
+        pytest.param("{}", id="no-spaces"),
+        pytest.param('{"spaces": 3}', id="no-list"),
+        pytest.param('{"spaces": [{"id": "sp1"}]}', id="no-name"),
         pytest.param("[1, 2, 3]", id="not-an-object"),
     ],
 )
 def test_herdr_answer_that_cannot_be_read_is_a_reason(
     sandbox: "Sandbox", printed: str
 ) -> None:
-    sandbox.install("herdr")
-    sandbox.reply("herdr", "workspace", "list", stdout=printed)
-    herdr_answers(sandbox, "pane", "list", type="pane_list", panes=[])
+    sandbox.install("herdr-app", "hc")
+    sandbox.reply("herdr-app", "ls", stdout=printed)
 
     with pytest.raises(Failed) as failed:
         Herdr().spaces()
 
-    assert str(failed.value).startswith("herdr")
+    assert str(failed.value).startswith("herdr-app")
     assert "\n" not in str(failed.value)
 
 
 def test_herdr_that_does_not_answer_in_time_is_a_reason(sandbox: "Sandbox") -> None:
-    sandbox.install("herdr")
-    sandbox.reply("herdr", "workspace", "list", sleep=TIMEOUT)
+    sandbox.install("hc")
+    sandbox.reply("hc", "get", sleep=TIMEOUT)
     started = time.monotonic()
 
     with pytest.raises(Failed) as failed:
-        run(["herdr", "workspace", "list"], timeout=0.3)
+        run(["hc", "get", "t1"], timeout=0.3)
 
     assert time.monotonic() - started < TIMEOUT / 2
     assert "0.3 seconds" in str(failed.value)
@@ -749,13 +758,13 @@ def test_herdr_that_is_gone_is_a_reason() -> None:
     with pytest.raises(Failed) as failed:
         Herdr().spaces()
 
-    assert str(failed.value).startswith("herdr")
+    assert str(failed.value).startswith("herdr-app")
     assert "\n" not in str(failed.value)
 
 
 def test_herdr_call_that_ctrl_c_interrupts_is_a_reason(sandbox: "Sandbox") -> None:
-    sandbox.install("herdr")
-    sandbox.reply("herdr", "workspace", "list", sleep=TIMEOUT)
+    sandbox.install("herdr-app")
+    sandbox.reply("herdr-app", "ls", sleep=TIMEOUT)
     main_thread = threading.main_thread().ident
     assert main_thread is not None
     ctrl_c = threading.Timer(0.3, signal.pthread_kill, (main_thread, signal.SIGINT))
@@ -792,6 +801,8 @@ def test_workbranch_lists_projects_with_the_branches_of_their_task_folders(
                 Branch("feat/a", root / "feat-a"),
                 Branch("fix/b", root / "fix-b"),
             ),
+            base_branches=("main",),
+            branch_prefix="feature",
         )
     ]
     assert sandbox.calls() == [["workbranch", "list", "--global", "--json"]]
@@ -947,6 +958,53 @@ def test_git_email_of_a_base_worktree_that_is_gone_is_a_reason(
     assert "\n" not in str(failed.value)
 
 
+def project_with_a_commit(root: Path) -> Project:
+    """Create a project whose base repository has a commit on ``main``."""
+    project = project_with_a_repo(root)
+    for setting in (("user.email", OWNER), ("user.name", "owner")):
+        git("-C", project.base, "config", *setting)
+    git("-C", project.base, "commit", "--quiet", "--allow-empty", "-m", "init")
+    git("-C", project.base, "branch", "-M", "main")
+    return project
+
+
+def test_git_new_branch_name_that_is_free_has_no_problem(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_commit(tmp_path / "tk-octo")
+
+    assert Git().branch_problem(project, "feat/login") is None
+
+
+@pytest.mark.parametrize("name", ["feat/log in", "feat/a..b", "feat/x.lock", "-x"])
+def test_git_new_branch_name_git_refuses_is_a_problem(
+    sandbox: "Sandbox", tmp_path: Path, name: str
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_commit(tmp_path / "tk-octo")
+
+    assert Git().branch_problem(project, name) == (
+        f'"{name}" is not a valid branch name: choose another name.'
+    )
+
+
+@pytest.mark.parametrize("where", ["local", "origin"])
+def test_git_new_branch_name_a_branch_has_is_a_problem(
+    sandbox: "Sandbox", tmp_path: Path, where: str
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_commit(tmp_path / "tk-octo")
+    if where == "local":
+        git("-C", project.base, "branch", "feat/login")
+    else:
+        git("-C", project.base, "update-ref", "refs/remotes/origin/feat/login", "HEAD")
+
+    assert Git().branch_problem(project, "feat/login") == (
+        "feat/login already exists in git: choose another name."
+    )
+
+
 # The flow, run on stand-ins that keep what they were asked to do.
 
 ROOT = Path("/work/tk-octo")
@@ -955,12 +1013,13 @@ PROJECT = Project(
     root=ROOT,
     base=ROOT / "_base" / "tk-octo",
     branches=(Branch("feat/a", ROOT / "feat-a"), Branch("fix/b", ROOT / "fix-b")),
+    base_branches=("main",),
 )
 OCTO = Space("w1", "octo", (ROOT,))
 NOTES = Space("w2", "notes", (Path("/notes"),))
-TAB = Tab("w1:t4", "w1:p9")
-READY = Agent("tk-octo-feat-a", blocked=False)
-BLOCKED = Agent("tk-octo-feat-a", blocked=True)
+TAB = Tab("tb9", "t7")
+READY = Agent("t7", blocked=False)
+BLOCKED = Agent("t7", blocked=True)
 QUESTION = " Do you trust the files in this folder?\n ❯ 1. Yes\n   2. No"
 SUMMARY = "\n".join(
     [
@@ -974,14 +1033,14 @@ SUMMARY = "\n".join(
     ]
 )
 # What a start that goes well asks of the tools, in this order.
-OPEN_TAB = ("open_tab", "w1", str(ROOT / "feat-a"), "feat/a")
-START_AGENT = ("start_agent", "tk-octo:feat/a", "claude", "w1:p9")
+OPEN_TAB = ("open_tab", "w1", str(ROOT / "feat-a"), "feat/a", "claude")
+START_AGENT = ("start_agent", "t7")
 RECORD = ("start", "tk-octo", "feat/a", "claude", "fix the login bug", OWNER)
-CLOSE_TAB = ("close_tab", "w1:t4")
-READ = ("read", "tk-octo-feat-a")
-PRESS_ENTER = ("press_enter", "tk-octo-feat-a")
-WAIT = ("wait", "tk-octo-feat-a")
-PROMPT = ("prompt", "tk-octo-feat-a", SUMMARY)
+CLOSE_TAB = ("close_tab", "t7")
+READ = ("read", "t7")
+PRESS_ENTER = ("press_enter", "t7")
+WAIT = ("wait", "t7")
+PROMPT = ("prompt", "t7", SUMMARY)
 
 
 @dataclass
@@ -1001,6 +1060,8 @@ class World:
     tasks_started: set[str] = field(default_factory=set)
     started_agent: Agent = READY
     settled: list[Agent] = field(default_factory=lambda: [READY])
+    project: Project = PROJECT
+    in_git: set[str] = field(default_factory=set)
 
     def did(self, *call: str) -> None:
         """Keep a call, and fail it when the test says that it fails."""
@@ -1032,15 +1093,15 @@ class FakeHerdr:
     def spaces(self) -> Sequence[Space]:
         return self.world.spaces_listed
 
-    def open_tab(self, space: Space, folder: Path, label: str) -> Tab:
-        self.world.did("open_tab", space.id, str(folder), label)
+    def open_tab(self, space: Space, folder: Path, label: str, kind: str) -> Tab:
+        self.world.did("open_tab", space.id, str(folder), label, kind)
         return TAB
 
     def close_tab(self, tab: Tab) -> None:
-        self.world.did("close_tab", tab.id)
+        self.world.did("close_tab", tab.terminal)
 
-    def start_agent(self, key: str, kind: str, tab: Tab) -> Agent:
-        self.world.did("start_agent", key, kind, tab.pane)
+    def start_agent(self, tab: Tab) -> Agent:
+        self.world.did("start_agent", tab.terminal)
         return self.world.started_agent
 
     def read(self, agent: Agent) -> str:
@@ -1066,7 +1127,23 @@ class FakeWorkbranch:
         return self.world.no_workbranch
 
     def projects_of(self, spaces: Sequence[Space]) -> dict[str, Project]:
-        return {space.id: PROJECT for space in spaces if space == OCTO}
+        return {space.id: self.world.project for space in spaces if space == OCTO}
+
+    def task_types(self) -> Sequence[str]:
+        return TASK_TYPES
+
+    def parent_branch(self, project: Project) -> str | None:
+        return parent_branch(project)
+
+    def name_branch(self, project: Project, name: str, task_type: str | None) -> Branch:
+        branch = new_branch(project, name, task_type)
+        if any(one.name == branch.name for one in project.branches):
+            raise Failed(f"{branch.name} already exists: choose another name.")
+        return branch
+
+    def add(self, project: Project, branch: Branch) -> Branch:
+        self.world.did("add", project.name, branch.name, str(branch.folder))
+        return branch
 
 
 @dataclass
@@ -1075,6 +1152,11 @@ class FakeGit:
 
     def email(self, project: Project) -> str | None:
         return self.world.email_set
+
+    def branch_problem(self, project: Project, name: str) -> str | None:
+        if name in self.world.in_git:
+            return f"{name} already exists in git: choose another name."
+        return None
 
 
 @dataclass
@@ -1158,8 +1240,9 @@ def test_flow_asks_again_when_an_answer_is_not_one_of_the_choices() -> None:
     )
 
     assert console.answers == []
-    assert console.shown.count("Type a number from 1 to 2.") == 4 + 1
-    assert console.shown.count("Type a number from 1 to 3.") == 1
+    # Two spaces; then two branches and a new one, and three agents.
+    assert console.shown.count("Type a number from 1 to 2.") == 4
+    assert console.shown.count("Type a number from 1 to 3.") == 2
     assert console.shown.count("Type y or n.") == 1
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
 
@@ -1170,7 +1253,7 @@ def test_flow_lists_every_space_and_marks_those_outside_a_project() -> None:
     console = world.flow("fix the login bug", "1")
 
     assert console.shown[0] == (
-        "Spaces:\n  1) octo\n  2) notes (not a workbranch project)"
+        "Spaces:\n  1) octo (tk-octo)\n  2) notes (not a workbranch project)"
     )
 
 
@@ -1180,8 +1263,8 @@ def test_flow_takes_the_branch_and_the_agent_that_were_chosen() -> None:
     world.flow("fix the login bug", "1", "2", "3", "")
 
     assert world.calls[:3] == [
-        ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b"),
-        ("start_agent", "tk-octo:fix/b", "grok", "w1:p9"),
+        ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "grok"),
+        START_AGENT,
         ("start", "tk-octo", "fix/b", "grok", "fix the login bug", OWNER),
     ]
 
@@ -1198,13 +1281,16 @@ def test_flow_marks_a_started_branch_and_asks_for_another() -> None:
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
 
 
-def test_flow_stops_when_every_branch_has_a_task() -> None:
+def test_flow_offers_a_new_branch_when_every_branch_has_a_task() -> None:
     world = World(tasks_started={"feat/a", "fix/b"})
 
-    console = world.flow("fix the login bug", "1")
+    console = world.flow("fix the login bug", "1", "3", "", "login")
 
-    assert "tk-octo" in console.shown[-1]
-    assert "Start? [Y/n] " not in console.shown
+    assert console.shown[2] == (
+        "Branches of tk-octo:\n  1) feat/a (task started)\n"
+        "  2) fix/b (task started)\n  3) (new branch)"
+    )
+    assert console.answers == []
     assert world.calls == []
 
 
@@ -1391,3 +1477,742 @@ def test_flow_shows_the_summary_when_a_blocked_agent_cannot_be_helped(
     assert any(f"{failing} failed" in line for line in after)
     assert SUMMARY in after
     assert "tk-octo:feat/a" in console.shown[-1]
+
+
+# The whole command: the installed tk-octo, run the way a user runs it, on a fake
+# Herdr and workbranch, a real git repository and a database of its own.
+
+TK_OCTO = Path(sys.executable).parent / "tk-octo"
+AGENT = "t7"
+# The calls that only ask Herdr or workbranch something.
+READ_ONLY = {
+    ("herdr-app", "ls"),
+    ("hc", "ls"),
+    ("hc", "wait"),
+    ("hc", "get"),
+    ("hc", "read"),
+    ("workbranch", "list"),
+}
+# The task folders of the project, and their branches.
+TASKS = (("feat-a", "feat/a"), ("fix-b", "fix/b"))
+CLOSE_TAB_CALL = ["herdr-app", "do", "tab.close", "--id", "tb9", "--confirmed", "true"]
+
+
+def a_space_on_a_project(
+    sandbox: "Sandbox",
+    tmp_path: Path,
+    email: str | None = OWNER,
+    base: str = "main",
+) -> Path:
+    """Prepare the Herdr space ``octo`` on the project ``tk-octo``; return its root.
+
+    The project has the task folders ``feat-a`` and ``fix-b``, starts new ones
+    from ``base``, and git commits there as ``email``. A second space,
+    ``notes``, works outside every project. A new tab holds the agent ``t7``;
+    how that agent settles is left to the test.
+    """
+    root = tmp_path / "tk-octo"
+    sandbox.install("herdr-app", "hc", "workbranch")
+    sandbox.link("git")
+    project = project_with_a_repo(root)
+    if email:
+        git("-C", project.base, "config", "user.email", email)
+    workbranch_lists(sandbox, listed_project(root, *TASKS, bases=(base,)))
+    # The space was made in another folder; its terminal works in the project.
+    app_lists(
+        sandbox,
+        app_space("w1", "octo", tmp_path / "elsewhere", ("tb1", ["t1"])),
+        app_space("w2", "notes", tmp_path / "notes", ("tb2", ["t2"])),
+    )
+    hc_shows(sandbox, "t1", tmp_path, now=root / "feat-a" / "tk-octo")
+    hc_shows(sandbox, "t2", tmp_path / "notes")
+    opened = {"tab": "tb9", "terminal": AGENT}
+    sandbox.reply("herdr-app", "do", "tab.new", stdout=json.dumps(opened))
+    sandbox.reply("herdr-app", "do", "tab.close", stdout="{}")
+    sandbox.reply("hc", "send", stdout="{}")
+    return root
+
+
+def agent_starts(sandbox: "Sandbox") -> None:
+    """Let the agent of the new tab start ready for input."""
+    hc_settles(sandbox, AGENT, "idle")
+
+
+def agent_stops_at_a_question(sandbox: "Sandbox") -> None:
+    """Let the agent of the new tab ask before it takes a message.
+
+    Enter answers the question, and the agent is ready after that.
+    """
+    hc_settles(sandbox, AGENT, "blocked")
+    hc_settles(sandbox, AGENT, "idle")
+    sandbox.reply("hc", "read", stdout=f"\n{QUESTION}\n\n")
+    sandbox.reply("hc", "keys", stdout="{}")
+
+
+def tk_octo(sandbox: "Sandbox", typed: str) -> subprocess.CompletedProcess[str]:
+    """Run tk-octo in a Herdr terminal of the sandbox, with ``typed`` as its input."""
+    return subprocess.run(
+        [TK_OCTO],
+        input=typed,
+        capture_output=True,
+        encoding="utf-8",
+        env=sandbox.env | {"HC_TERMINAL_ID": "t1"},
+        timeout=TIMEOUT,
+        check=False,
+    )
+
+
+def changes(sandbox: "Sandbox") -> list[list[str]]:
+    """Return the calls that told Herdr or workbranch to change something."""
+    return [call for call in sandbox.calls() if tuple(call[:2]) not in READ_ONLY]
+
+
+def sent(summary: str) -> list[str]:
+    """Return the call that sends the summary to the agent as one message."""
+    return ["hc", "send", AGENT, summary]
+
+
+def summary_of(root: Path, request: str = "로그인 버그") -> str:
+    """Return the summary of a start on ``feat/a`` with claude, as R6 words it."""
+    return "\n".join(
+        [
+            "Action: start_task",
+            "Object: Task tk-octo:feat/a",
+            f"Request: {request}",
+            "Space: octo",
+            "Branch: feat/a",
+            "Agent: claude",
+            f"Folder: {root / 'feat-a'}",
+        ]
+    )
+
+
+def tab_created(
+    root: Path, folder: str = "feat-a", label: str = "feat/a", kind: str = "claude"
+) -> list[str]:
+    """Return the call that opens the tab of a task with its agent, focus kept."""
+    argv = ["codex", "--no-daemon"] if kind == "codex" else [kind]
+    return [
+        "herdr-app",
+        "do",
+        "tab.new",
+        "--space",
+        "w1",
+        "--name",
+        label,
+        "--folder",
+        str(root / folder),
+        "--argv",
+        json.dumps(argv),
+        "--focus",
+        "false",
+    ]
+
+
+def last_line(done: subprocess.CompletedProcess[str]) -> str:
+    """Return the last line tk-octo printed before its prompt came back."""
+    *_, last, prompt = done.stdout.splitlines()
+    assert prompt == "> "
+    return last
+
+
+def assert_ended_cleanly(done: subprocess.CompletedProcess[str]) -> None:
+    """Check that tk-octo went back to its prompt and ended without a traceback."""
+    assert done.returncode == 0
+    assert done.stderr == ""
+    assert "Traceback" not in done.stdout
+
+
+def test_e2e_start_task_starts_the_agent_and_records_the_task(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    summary = summary_of(root)
+
+    done = tk_octo(sandbox, "/start-task   로그인 버그  \n1\n1\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert summary + "\nStart? [Y/n] " in done.stdout
+    assert changes(sandbox) == [tab_created(root), sent(summary)]
+    [task] = recorded(sandbox.database)
+    assert task["task_id"] == "tk-octo:feat/a"
+    assert task["project"] == "tk-octo"
+    assert task["branch"] == "feat/a"
+    assert task["agent"] == "claude"
+    assert task["title"] == "로그인 버그"
+    assert task["status"] == "open"
+    assert task["owner"] == OWNER
+    for word in ("tk-octo:feat/a", "claude", "octo"):
+        assert word in last_line(done)
+
+
+@pytest.mark.parametrize("refusal", ["n\n", ""], ids=["n", "end-of-input"])
+def test_e2e_refusing_the_summary_changes_nothing(
+    sandbox: "Sandbox", tmp_path: Path, refusal: str
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n" + refusal)
+
+    assert_ended_cleanly(done)
+    assert summary_of(root) in done.stdout
+    # A pipe does not echo the answer, so the question stays on the same line.
+    assert last_line(done).removeprefix("Start? [Y/n] ") == "Cancelled."
+    assert changes(sandbox) == []
+    assert sandbox.created() == []
+
+
+def test_e2e_start_task_alone_asks_what_the_agent_should_do(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+
+    done = tk_octo(sandbox, "/start-task\n1\n1\n1\n   \n 로그인 버그 \n\n")
+
+    assert_ended_cleanly(done)
+    assert done.stdout.count("What should the agent do? ") == 2
+    assert changes(sandbox)[-1] == sent(summary_of(root))
+    [task] = recorded(sandbox.database)
+    assert task["title"] == "로그인 버그"
+
+
+def test_e2e_started_branch_is_marked_and_cannot_be_started_again(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    first = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+
+    again = tk_octo(sandbox, "/start-task 두 번째 일\n1\n1\n2\n2\n\n")
+
+    assert "(task started)" not in first.stdout
+    assert_ended_cleanly(again)
+    assert "feat/a (task started)" in again.stdout
+    assert "fix/b (task started)" not in again.stdout
+    assert changes(sandbox)[2] == tab_created(root, "fix-b", "fix/b", "codex")
+    assert {task["task_id"]: task["title"] for task in recorded(sandbox.database)} == {
+        "tk-octo:feat/a": "로그인 버그",
+        "tk-octo:fix/b": "두 번째 일",
+    }
+
+
+def test_e2e_space_outside_every_project_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n2\n")
+
+    assert_ended_cleanly(done)
+    assert "notes (not a workbranch project)" in done.stdout
+    assert "notes is not a workbranch project" in last_line(done)
+    assert changes(sandbox) == []
+    assert sandbox.created() == []
+
+
+def test_e2e_no_email_in_git_stops_before_the_confirmation(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path, email=None)
+    agent_starts(sandbox)
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert "user.email" in done.stdout
+    assert "Start? [Y/n] " not in done.stdout
+    assert changes(sandbox) == []
+    assert sandbox.created() == []
+
+
+def test_e2e_database_of_another_ontology_stops_before_the_branches(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    make_database_of_another_ontology(sandbox.database)
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert str(sandbox.database) in done.stdout
+    assert "feat/a" not in done.stdout
+    assert changes(sandbox) == []
+
+
+def test_e2e_blocked_agent_gets_enter_on_ack_and_then_the_summary(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_stops_at_a_question(sandbox)
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n\n")
+
+    assert_ended_cleanly(done)
+    assert QUESTION in done.stdout
+    assert changes(sandbox) == [
+        tab_created(root),
+        ["hc", "keys", AGENT, "enter"],
+        sent(summary_of(root)),
+    ]
+    asked = [call[1:3] for call in sandbox.calls() if call[0] == "hc"]
+    assert asked == [
+        ["get", "t1"],
+        ["get", "t2"],
+        ["wait", AGENT],
+        ["get", AGENT],
+        ["read", AGENT],
+        ["keys", AGENT],
+        ["wait", AGENT],
+        ["get", AGENT],
+        ["send", AGENT],
+    ]
+    [task] = recorded(sandbox.database)
+    assert task["task_id"] == "tk-octo:feat/a"
+
+
+def test_e2e_blocked_agent_gets_no_key_without_an_ack(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    """The input ends at the ack: the user gets the summary to pass on."""
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_stops_at_a_question(sandbox)
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+
+    assert_ended_cleanly(done)
+    after_the_question = done.stdout.partition(QUESTION)[2]
+    assert summary_of(root) in after_the_question
+    assert "Start? [Y/n] " not in after_the_question
+    assert changes(sandbox) == [tab_created(root)]
+    [task] = recorded(sandbox.database)
+    assert task["task_id"] == "tk-octo:feat/a"
+
+
+def test_e2e_ctrl_c_while_the_agent_starts_closes_the_tab_and_records_no_task(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    sandbox.reply("hc", "wait", AGENT, sleep=TIMEOUT)
+
+    with subprocess.Popen(
+        [TK_OCTO],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        env=sandbox.env | {"HC_TERMINAL_ID": "t1"},
+        # A terminal sends Ctrl+C to tk-octo and to the command it waits for.
+        start_new_session=True,
+    ) as process:
+        assert process.stdin is not None
+        try:
+            process.stdin.write("/start-task 로그인 버그\n1\n1\n1\n\n")
+            process.stdin.flush()
+            deadline = time.monotonic() + TIMEOUT
+            while not any(call[:2] == ["hc", "wait"] for call in sandbox.calls()):
+                assert time.monotonic() < deadline, "the agent was never awaited"
+                time.sleep(0.05)
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=TIMEOUT)
+        finally:
+            process.kill()
+
+    assert process.returncode == 0
+    assert stderr == ""
+    assert "Traceback" not in stdout
+    assert "hc: interrupted" in stdout
+    assert changes(sandbox) == [tab_created(root), CLOSE_TAB_CALL]
+    assert not sandbox.database.exists()
+
+
+# New branches, named the way workbranch names them.
+
+
+def a_project(*bases: str, prefix: str = "feature") -> Project:
+    """Return a project whose repositories start from ``bases``."""
+    return Project(
+        "shop",
+        ROOT,
+        ROOT / "_base" / "api",
+        (),
+        base_branches=bases,
+        branch_prefix=prefix,
+    )
+
+
+@pytest.mark.parametrize("task_type", TASK_TYPES)
+def test_workbranch_names_a_new_branch_after_its_type_on_a_main_base(
+    task_type: str,
+) -> None:
+    branch = new_branch(a_project("main", "main"), "login", task_type)
+
+    assert branch == Branch(f"{task_type}/login", ROOT / f"{task_type}-login")
+
+
+@pytest.mark.parametrize(
+    ("base", "prefix", "folder", "name"),
+    [
+        ("feat/x", "feature", "feat-x-login", "feat/x-login"),
+        ("feature/cpq", "feature", "feature-cpq-login", "feature/cpq-login"),
+        ("tk/base", "tk", "tk-base-login", "tk/base-login"),
+    ],
+)
+def test_workbranch_names_a_new_branch_after_a_feature_base(
+    base: str, prefix: str, folder: str, name: str
+) -> None:
+    """The type is not asked for, and is ignored when it is given."""
+    project = a_project(base, base, prefix=prefix)
+
+    assert parent_branch(project) == base
+    assert new_branch(project, "login") == Branch(name, ROOT / folder)
+    assert new_branch(project, "login", "fix") == Branch(name, ROOT / folder)
+
+
+def test_workbranch_base_named_like_a_prefix_of_another_project_is_not_a_feature() -> (
+    None
+):
+    project = a_project("tk/base")
+
+    assert parent_branch(project) is None
+    assert new_branch(project, "login", "feat") == Branch(
+        "feat/login", ROOT / "feat-login"
+    )
+
+
+@pytest.mark.parametrize(
+    "bases",
+    [("main", "feat/x"), ("feat/x", "feat/y")],
+    ids=["main-and-feature", "two-features"],
+)
+def test_workbranch_project_with_mixed_bases_gets_no_new_branch(
+    bases: tuple[str, ...],
+) -> None:
+    with pytest.raises(Failed) as failed:
+        new_branch(a_project(*bases), "login", "feat")
+
+    assert "shop" in str(failed.value)
+    assert all(base in str(failed.value) for base in bases)
+
+
+@pytest.mark.parametrize("task_type", [None, "feature", "Feat", ""])
+def test_workbranch_unknown_type_is_a_reason(task_type: str | None) -> None:
+    with pytest.raises(Failed) as failed:
+        new_branch(a_project("main"), "login", task_type)
+
+    assert "feat, fix" in str(failed.value)
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "log in", "로그인", "a/b", "x;rm"])
+def test_workbranch_name_it_cannot_use_is_a_reason(name: str) -> None:
+    with pytest.raises(Failed) as failed:
+        new_branch(a_project("main"), name, "feat")
+
+    assert "cannot name a task" in str(failed.value)
+
+
+def test_workbranch_reads_the_bases_and_the_prefix_of_a_project(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = tmp_path / "shop"
+    root.mkdir()
+    (root / ".workbranch.config").write_text("BRANCH_PREFIX tk\n", encoding="utf-8")
+    sandbox.install("workbranch")
+    workbranch_lists(
+        sandbox, listed_project(root, repos=("api", "web"), bases=("tk/a", "tk/a"))
+    )
+
+    [project] = Workbranch().projects()
+
+    assert project.base_branches == ("tk/a", "tk/a")
+    assert project.branch_prefix == "tk"
+    assert parent_branch(project) == "tk/a"
+
+
+def test_workbranch_adds_the_task_and_finds_it_among_the_tasks(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = tmp_path / "shop"
+    root.mkdir()
+    project = Project("shop", root, root / "_base" / "shop", (), ("main",))
+    named = Branch("feat/login", root / "feat-login")
+    sandbox.install("workbranch")
+    sandbox.reply("workbranch", "add", stdout="[+] Created: feat-login/shop\n")
+    workbranch_lists(sandbox, listed_project(root, ("feat-login", "feat/login")))
+
+    made = Workbranch().add(project, named)
+
+    assert made == named
+    assert sandbox.calls() == [
+        ["workbranch", "add", "feat-login"],
+        ["workbranch", "list", "--global", "--json"],
+    ]
+    assert sandbox.folders()[0] == root
+
+
+@pytest.mark.parametrize(
+    ("tasks", "reason"),
+    [
+        pytest.param([], "is not among the tasks", id="missing"),
+        pytest.param(
+            [("feat-login", "feature/login")], "is on feature/login", id="other-branch"
+        ),
+    ],
+)
+def test_workbranch_task_that_is_not_the_one_named_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path, tasks: list[tuple[str, str]], reason: str
+) -> None:
+    root = tmp_path / "shop"
+    root.mkdir()
+    project = Project("shop", root, root / "_base" / "shop", (), ("main",))
+    sandbox.install("workbranch")
+    sandbox.reply("workbranch", "add", stdout="")
+    workbranch_lists(sandbox, listed_project(root, *tasks))
+
+    with pytest.raises(Failed) as failed:
+        Workbranch().add(project, Branch("feat/login", root / "feat-login"))
+
+    assert reason in str(failed.value)
+
+
+def test_workbranch_add_that_fails_gives_its_reason(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = tmp_path / "shop"
+    root.mkdir()
+    project = Project("shop", root, root / "_base" / "shop", (), ("main",))
+    sandbox.install("workbranch")
+    sandbox.reply(
+        "workbranch",
+        "add",
+        stderr="[!] base worktree is dirty: _base/shop\n[!] stash or commit first\n",
+        exit=1,
+    )
+
+    with pytest.raises(Failed) as failed:
+        Workbranch().add(project, Branch("feat/login", root / "feat-login"))
+
+    assert str(failed.value) == "workbranch: [!] base worktree is dirty: _base/shop"
+    assert [call[1] for call in sandbox.calls()] == ["add"]
+
+
+# A new branch, made with workbranch once the user has confirmed.
+
+NEW = Branch("feat/login", ROOT / "feat-login")
+ADD = ("add", "tk-octo", "feat/login", str(ROOT / "feat-login"))
+
+
+def lines(console: Script) -> list[str]:
+    """Return every line the console showed, prompts included."""
+    return "\n".join(console.shown).splitlines()
+
+
+def test_flow_makes_a_new_branch_named_after_its_type_then_starts_there() -> None:
+    world = World()
+
+    console = world.flow("fix the login bug", "1", "3", "", "login", "1", "")
+
+    assert "Object: Task tk-octo:feat/login" in lines(console)
+    assert "Branch: feat/login (new)" in lines(console)
+    assert f"Folder: {ROOT / 'feat-login'}" in lines(console)
+    assert world.calls == [
+        ADD,
+        ("open_tab", "w1", str(ROOT / "feat-login"), "feat/login", "claude"),
+        START_AGENT,
+        ("start", "tk-octo", "feat/login", "claude", "fix the login bug", OWNER),
+        ("prompt", "t7", world.calls[-1][2]),
+    ]
+    assert "Branch: feat/login (new)" in world.calls[-1][2].splitlines()
+    assert "tk-octo:feat/login" in console.shown[-1]
+
+
+def test_flow_takes_the_task_type_that_was_typed() -> None:
+    world = World()
+
+    console = world.flow("fix it", "1", "3", "fix", "login", "1", "")
+
+    assert "Branch: fix/login (new)" in lines(console)
+    assert world.calls[0] == ("add", "tk-octo", "fix/login", str(ROOT / "fix-login"))
+
+
+def test_flow_names_a_new_branch_after_a_feature_base_without_asking_a_type() -> None:
+    world = World(project=replace(PROJECT, base_branches=("feat/x",)))
+
+    console = world.flow("fix it", "1", "3", "login", "1", "")
+
+    assert not any(line.startswith("Task type") for line in lines(console))
+    assert "Object: Task tk-octo:feat/x-login" in lines(console)
+    assert "Branch: feat/x-login (new)" in lines(console)
+    assert world.calls[0] == (
+        "add",
+        "tk-octo",
+        "feat/x-login",
+        str(ROOT / "feat-x-login"),
+    )
+
+
+def test_flow_refused_makes_no_branch() -> None:
+    world = World()
+
+    console = world.flow("fix it", "1", "3", "", "login", "1", "n")
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+@pytest.mark.parametrize(
+    ("answers", "reason"),
+    [
+        pytest.param(
+            ["feature", "feat", "login"], '"feature" is not a task type.', id="type"
+        ),
+        pytest.param(["", "log in", "login"], "cannot name a task", id="name"),
+        pytest.param(["", "a", "login"], "feat/a already exists", id="task-branch"),
+        pytest.param(["", "old", "login"], "feat/old already exists in git", id="git"),
+    ],
+)
+def test_flow_asks_again_for_a_type_or_name_it_cannot_use(
+    answers: list[str], reason: str
+) -> None:
+    world = World(in_git={"feat/old"})
+
+    console = world.flow("fix it", "1", "3", *answers, "1", "")
+
+    assert any(reason in line for line in lines(console))
+    assert console.answers == []
+    assert world.calls[0] == ADD
+
+
+def test_flow_project_with_mixed_bases_stops_before_the_confirmation() -> None:
+    world = World(project=replace(PROJECT, base_branches=("main", "feat/x")))
+
+    console = world.flow("fix it", "1", "3")
+
+    assert "different bases" in console.shown[-1]
+    assert "Start? [Y/n] " not in console.shown
+    assert world.calls == []
+
+
+def test_flow_branch_that_workbranch_cannot_make_opens_no_tab() -> None:
+    world = World(failing={"add"})
+
+    console = world.flow("fix it", "1", "3", "", "login", "1", "")
+
+    assert world.calls == [ADD]
+    assert console.shown[-1] == "The branch was not created: add failed"
+
+
+def test_flow_agent_that_does_not_start_on_a_new_branch_leaves_its_folder() -> None:
+    """The folder is kept, the tab is closed and no task is recorded."""
+    world = World(failing={"start_agent"})
+
+    console = world.flow("fix it", "1", "3", "", "login", "1", "")
+
+    assert world.calls == [
+        ADD,
+        ("open_tab", "w1", str(ROOT / "feat-login"), "feat/login", "claude"),
+        START_AGENT,
+        CLOSE_TAB,
+    ]
+    assert "did not start" in console.shown[-1]
+
+
+def test_workbranch_new_branch_whose_folder_is_there_is_a_reason(
+    tmp_path: Path,
+) -> None:
+    project = Project("shop", tmp_path, tmp_path / "_base" / "api", (), ("main",))
+    (tmp_path / "feat-login").mkdir()
+
+    with pytest.raises(Failed) as failed:
+        Workbranch().name_branch(project, "login", "feat")
+
+    assert str(failed.value) == (
+        f"{tmp_path / 'feat-login'} already exists: choose another name."
+    )
+
+
+def test_workbranch_new_branch_a_task_is_on_is_a_reason(tmp_path: Path) -> None:
+    """A task folder named otherwise can be on the branch the name gives."""
+    taken = (Branch("feat/login", tmp_path / "login-old"),)
+    project = Project("shop", tmp_path, tmp_path / "_base" / "api", taken, ("main",))
+
+    with pytest.raises(Failed) as failed:
+        Workbranch().name_branch(project, "login", "feat")
+
+    assert str(failed.value) == "feat/login already exists: choose another name."
+
+
+def test_workbranch_new_branch_that_is_free_is_named(tmp_path: Path) -> None:
+    project = Project("shop", tmp_path, tmp_path / "_base" / "api", (), ("main",))
+
+    assert Workbranch().name_branch(project, "login", "fix") == Branch(
+        "fix/login", tmp_path / "fix-login"
+    )
+
+
+def workbranch_adds(
+    sandbox: "Sandbox", root: Path, task: tuple[str, str], base: str
+) -> None:
+    """Let the fake workbranch add ``task``: listed from then on beside the others."""
+    sandbox.reply("workbranch", "add", stdout=f"[+] Created: {task[0]}/tk-octo\n")
+    workbranch_lists(sandbox, listed_project(root, *TASKS, task, bases=(base,)))
+
+
+@pytest.mark.parametrize(
+    ("base", "typed", "folder", "branch"),
+    [
+        pytest.param("main", "\nlogin\n", "feat-login", "feat/login", id="main"),
+        pytest.param("feat/x", "login\n", "feat-x-login", "feat/x-login", id="feature"),
+    ],
+)
+def test_e2e_start_task_on_a_new_branch_makes_it_then_starts_there(
+    sandbox: "Sandbox", tmp_path: Path, base: str, typed: str, folder: str, branch: str
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path, base=base)
+    workbranch_adds(sandbox, root, (folder, branch), base)
+    agent_starts(sandbox)
+    summary = "\n".join(
+        [
+            "Action: start_task",
+            f"Object: Task tk-octo:{branch}",
+            "Request: 로그인 버그",
+            "Space: octo",
+            f"Branch: {branch} (new)",
+            "Agent: claude",
+            f"Folder: {root / folder}",
+        ]
+    )
+
+    done = tk_octo(sandbox, f"/start-task 로그인 버그\n1\n3\n{typed}1\n\n")
+
+    assert_ended_cleanly(done)
+    assert summary + "\nStart? [Y/n] " in done.stdout
+    assert changes(sandbox) == [
+        ["workbranch", "add", folder],
+        tab_created(root, folder, branch),
+        sent(summary),
+    ]
+    adding = [call[:2] for call in sandbox.calls()].index(["workbranch", "add"])
+    assert sandbox.folders()[adding] == root
+    [task] = recorded(sandbox.database)
+    assert task["task_id"] == f"tk-octo:{branch}"
+    assert task["branch"] == branch
+    assert f"tk-octo:{branch}" in last_line(done)
+
+
+def test_e2e_refusing_a_new_branch_makes_nothing(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    workbranch_adds(sandbox, root, ("feat-login", "feat/login"), "main")
+
+    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n3\n\nlogin\n1\nn\n")
+
+    assert_ended_cleanly(done)
+    assert "Branch: feat/login (new)" in done.stdout
+    assert changes(sandbox) == []
+    assert sandbox.created() == []

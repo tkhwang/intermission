@@ -1,154 +1,185 @@
-"""herdr: the terminal multiplexer whose spaces hold the coding agents.
+"""Herdr: the app whose spaces hold the coding agents.
 
-This is the only module that knows how herdr is called. Its command line prints
-JSON, and reports an error as JSON on standard error.
+This is the only module that knows how Herdr is called. Herdr.app has two
+command lines: ``herdr-app`` changes what its window shows (spaces and tabs),
+and ``hc`` talks to the programs that run in its terminals. Both print JSON.
 """
 
+import json
 import os
-import re
 import shutil
-from collections.abc import Collection
+import time
 from pathlib import Path
 from typing import Any
 
 from tk_octo.work._process import TIMEOUT, CommandFailed, reading, run, run_json
 from tk_octo.work.start_task import Agent, Space, Tab
 
-# How long herdr waits for an agent to be ready for input, in seconds.
+# The command line that starts each kind of coding agent. hc runs codex only
+# without its daemon, or codex's own commands run outside hc.
+AGENT_COMMANDS = {
+    "claude": ["claude"],
+    "codex": ["codex", "--no-daemon"],
+    "grok": ["grok"],
+}
+# How long an agent may take to start or to settle after a key, in seconds.
 READY_TIMEOUT = 30
-# How many rows of an agent's screen are read to show its question.
+# How many rows of history above the screen are read to show a question.
 SCREEN_ROWS = 40
+# hc send waits up to a minute for a draft the person is typing in the agent.
+SEND_TIMEOUT = 70
 
 
-def agent_name(key: str, taken: Collection[str | None]) -> str:
-    """Return a name for the agent of task ``key`` that herdr accepts.
+def _app(*args: str) -> Any:
+    """Run a herdr-app command and return its JSON answer."""
+    return run_json(["herdr-app", *args])
 
-    herdr wants ``[a-z][a-z0-9_-]{0,31}`` and a name no live agent has. Any
-    other character becomes ``-``, leading digits and symbols are dropped, and a
-    name in ``taken`` gets ``-2``, ``-3`` and so on.
+
+def _hc(*args: str, timeout: float = TIMEOUT) -> Any:
+    """Run an hc command that answers in JSON and return the answer."""
+    return run_json(["hc", *args, "--json"], timeout=timeout)
+
+
+def _settle(terminal: str) -> Agent:
+    """Wait until the agent in ``terminal`` stops working, and return it.
+
+    It is then ready for a message, or blocked at a question. Raises ``Failed``
+    when it ended, reports an error, or does not settle in time. An agent runs
+    in a shell that stays when the agent exits, so a terminal without an agent
+    status has no agent.
     """
-    base = re.sub(r"[^a-z0-9_-]", "-", key.lower()).lstrip("0123456789_-")[:32]
-    name = base = base or "task"
-    number = 1
-    while name in taken:
-        number += 1
-        name = f"{base[: 32 - len(str(number)) - 1]}-{number}"
-    return name
+    deadline = time.monotonic() + READY_TIMEOUT
+    while True:
+        left = max(1, round(deadline - time.monotonic()))
+        waited = _hc("wait", terminal, "--timeout", str(left), timeout=left + TIMEOUT)
+        with reading("hc"):
+            reason = waited["reason"]
+        # A message typed to tk-octo's own terminal also ends a wait.
+        if reason != "message" or time.monotonic() >= deadline:
+            break
+    if reason == "timeout":
+        raise CommandFailed(
+            f"hc: {terminal} was not ready within {READY_TIMEOUT} seconds"
+        )
+    shown = _hc("get", terminal)
+    with reading("hc"):
+        state = shown["state"]
+        status = (shown.get("status") or {}).get("state")
+        exit_code = shown.get("exit_code")
+    if state == "finished":
+        raise CommandFailed(f"hc: {terminal} ended with exit status {exit_code}")
+    if status == "error":
+        raise CommandFailed(f"hc: {terminal} reports an error")
+    if status is None:
+        raise CommandFailed(f"hc: no agent is running in {terminal}")
+    return Agent(terminal, blocked=status == "blocked")
 
 
-def _herdr(*args: str, timeout: float = TIMEOUT) -> str:
-    """Run a herdr command and return what it printed."""
-    return run(["herdr", *args], timeout=timeout)
+def _folder_of(terminal: str) -> Path | None:
+    """Return the folder ``terminal`` works in now, or None for one that is gone.
 
-
-def _result(*args: str, timeout: float = TIMEOUT) -> Any:
-    """Run a herdr command and return the result in its JSON answer."""
-    answer = run_json(["herdr", *args], timeout=timeout)
-    with reading("herdr"):
-        return answer["result"]
+    That is the folder of its program in the foreground, else the folder it
+    was started in.
+    """
+    try:
+        shown = _hc("get", terminal)
+    except CommandFailed as failed:
+        if failed.code == "not_found":
+            return None
+        raise
+    with reading("hc"):
+        folder = (shown.get("foreground") or {}).get("cwd") or shown.get("cwd")
+    return Path(folder) if folder else None
 
 
 class Herdr:
-    """The herdr session that tk-octo is running in."""
+    """The Herdr.app that tk-octo is running in."""
 
     def unavailable(self) -> str | None:
-        """Return why herdr cannot be used from here, or None when it can.
+        """Return why Herdr cannot be used from here, or None when it can.
 
-        herdr sets ``HERDR_ENV`` to ``1`` in every pane it manages.
+        Herdr gives every terminal of its own an address in ``HC_TERMINAL_ID``.
         """
-        if shutil.which("herdr") is None:
-            return "herdr is not installed: /start-task needs the herdr command."
-        if os.environ.get("HERDR_ENV") != "1":
-            return "Not in a herdr pane: run tk-octo inside herdr to use /start-task."
+        if shutil.which("herdr-app") is None or shutil.which("hc") is None:
+            return (
+                "Herdr is not installed: /start-task needs the herdr-app and hc "
+                "commands of Herdr.app."
+            )
+        if not os.environ.get("HC_TERMINAL_ID"):
+            return (
+                "Not in a Herdr terminal: run tk-octo in a terminal of Herdr.app "
+                "to use /start-task."
+            )
         return None
 
     def spaces(self) -> list[Space]:
         """Return every space, with the folders that tell which project it is.
 
-        The folder of the space's own checkout comes first, then the working
-        folder of each of its panes.
+        The folder each of its terminals is in now comes first, then the folder
+        the space was made with, which Herdr does not change when its terminals
+        move. A space on another machine has folders of that machine, so none
+        is given for it.
         """
-        workspaces = _result("workspace", "list")
-        panes = _result("pane", "list")
-        with reading("herdr"):
-            working: dict[str, list[Path]] = {}
-            for pane in panes["panes"]:
-                if pane.get("cwd"):
-                    folders = working.setdefault(pane["workspace_id"], [])
-                    folders.append(Path(pane["cwd"]))
+        window = _app("ls")
+        with reading("herdr-app"):
             found = []
-            for workspace in workspaces["workspaces"]:
-                worktree = workspace.get("worktree")
-                folders = [Path(worktree["checkout_path"])] if worktree else []
-                folders += working.get(workspace["workspace_id"], [])
+            for space in window["spaces"]:
+                folders = []
+                if space.get("machine") is None:
+                    for tab in space["tabs"]:
+                        for terminal in tab["terminals"]:
+                            folder = _folder_of(terminal["terminal"])
+                            if folder is not None:
+                                folders.append(folder)
+                    if space.get("folder"):
+                        folders.append(Path(space["folder"]))
                 found.append(
-                    Space(
-                        workspace["workspace_id"],
-                        workspace["label"],
-                        tuple(dict.fromkeys(folders)),
-                    )
+                    Space(space["id"], space["name"], tuple(dict.fromkeys(folders)))
                 )
             return found
 
-    def open_tab(self, space: Space, folder: Path, label: str) -> Tab:
-        """Open a tab in ``space`` that works in ``folder``, and leave the focus."""
-        created = _result(
-            "tab",
-            "create",
-            "--workspace",
+    def open_tab(self, space: Space, folder: Path, label: str, kind: str) -> Tab:
+        """Open a tab in ``space`` with an agent of ``kind`` working in ``folder``.
+
+        The focus stays where it is. The agent gets no message yet.
+        """
+        opened = _app(
+            "do",
+            "tab.new",
+            "--space",
             space.id,
-            "--cwd",
-            str(folder),
-            "--label",
+            "--name",
             label,
-            "--no-focus",
+            "--folder",
+            str(folder),
+            "--argv",
+            json.dumps(AGENT_COMMANDS[kind]),
+            "--focus",
+            "false",
         )
-        with reading("herdr"):
-            return Tab(created["tab"]["tab_id"], created["root_pane"]["pane_id"])
+        with reading("herdr-app"):
+            return Tab(opened["tab"], opened["terminal"])
 
     def close_tab(self, tab: Tab) -> None:
-        """Close a tab that ``open_tab`` opened."""
-        _herdr("tab", "close", tab.id)
+        """Close a tab that ``open_tab`` opened, and end its agent."""
+        _app("do", "tab.close", "--id", tab.id, "--confirmed", "true")
 
-    def start_agent(self, key: str, kind: str, tab: Tab) -> Agent:
-        """Start a coding agent of ``kind`` in ``tab``, named after task ``key``.
+    def start_agent(self, tab: Tab) -> Agent:
+        """Wait until the agent of ``tab`` has started, and return it.
 
         An agent that stops at a question while it starts is running: it is
         returned as blocked. Raises ``Failed`` when the agent does not start.
         """
-        with reading("herdr"):
-            live = [agent.get("name") for agent in _result("agent", "list")["agents"]]
-        name = agent_name(key, live)
-        try:
-            _herdr(
-                "agent",
-                "start",
-                name,
-                "--kind",
-                kind,
-                "--pane",
-                tab.pane,
-                "--timeout",
-                str(READY_TIMEOUT * 1000),
-                timeout=READY_TIMEOUT + TIMEOUT,
-            )
-        except CommandFailed as failed:
-            if failed.code != "agent_not_ready":
-                raise
-            return Agent(name, blocked=True)
-        return Agent(name, blocked=False)
+        return _settle(tab.terminal)
 
     def read(self, agent: Agent) -> str:
         """Return the text on the screen of ``agent``."""
-        rows = str(SCREEN_ROWS)
-        screen = _herdr(
-            "agent", "read", agent.name, "--source", "recent-unwrapped", "--lines", rows
-        )
+        screen = run(["hc", "read", agent.name, "--lines", str(SCREEN_ROWS)])
         return screen.lstrip("\n").rstrip()
 
     def press_enter(self, agent: Agent) -> None:
         """Press Enter in the terminal of ``agent``."""
-        _herdr("agent", "send-keys", agent.name, "enter")
+        run(["hc", "keys", agent.name, "enter"])
 
     def wait(self, agent: Agent) -> Agent:
         """Wait until ``agent`` settles, and return it as it is then.
@@ -156,18 +187,11 @@ class Herdr:
         It is ready for input, or blocked at a question. Raises ``Failed`` when
         it does not settle in time.
         """
-        matched = _result(
-            "agent",
-            "wait",
-            agent.name,
-            "--timeout",
-            str(READY_TIMEOUT * 1000),
-            timeout=READY_TIMEOUT + TIMEOUT,
-        )
-        with reading("herdr"):
-            status = matched["event"]["data"]["agent_status"]
-        return Agent(agent.name, blocked=status == "blocked")
+        return _settle(agent.name)
 
     def prompt(self, agent: Agent, text: str) -> None:
-        """Send ``text`` to ``agent`` as one message."""
-        _herdr("agent", "prompt", agent.name, text)
+        """Send ``text`` to ``agent`` as one message.
+
+        hc refuses an agent that is blocked at a question; that is a failure.
+        """
+        run(["hc", "send", agent.name, text], timeout=SEND_TIMEOUT)

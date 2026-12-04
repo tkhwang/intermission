@@ -1,4 +1,4 @@
-"""Running the outside commands: herdr, workbranch and git.
+"""Running the outside commands: Herdr, workbranch and git.
 
 A command is started without a shell, is given no input, and must finish in a
 limited time. Whatever goes wrong becomes a ``CommandFailed``, whose message is
@@ -9,6 +9,7 @@ import json
 import subprocess
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from tk_octo.work.start_task import Failed
@@ -20,7 +21,7 @@ TIMEOUT = 10.0
 class CommandFailed(Failed):
     """An outside command did not do what it was asked.
 
-    ``code`` is the error code the command reported, when it reported one.
+    ``code`` is the kind of error the command reported, when it reported one.
     """
 
     def __init__(self, reason: str, code: str | None = None) -> None:
@@ -37,23 +38,34 @@ def _one_line(text: object) -> str:
 def _failure(name: str, done: subprocess.CompletedProcess[str]) -> CommandFailed:
     """Describe a command that exited with an error, from what it printed.
 
-    herdr reports an error as JSON on standard error. Any other command, and a
-    herdr that rejects its arguments, gives the reason on the first line.
+    Herdr reports an error as JSON: ``hc`` as ``{"error": {"kind", "message"}}``
+    on standard error, ``herdr-app`` as ``{"error": "<message>"}``. Any other
+    command, and one that rejects its arguments, gives the reason on its first
+    line.
     """
-    try:
-        error = json.loads(done.stderr)["error"]
-        message, code = error["message"], error.get("code")
-    except (ValueError, KeyError, TypeError, AttributeError):
-        lines = (done.stderr.strip() or done.stdout.strip()).splitlines()
-        message, code = lines[0] if lines else f"exit status {done.returncode}", None
-    return CommandFailed(f"{name}: {_one_line(message)}", code)
+    for printed in (done.stderr, done.stdout):
+        try:
+            error = json.loads(printed)["error"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(error, str):
+            return CommandFailed(f"{name}: {_one_line(error)}")
+        if isinstance(error, dict) and "message" in error:
+            kind = error.get("kind") or error.get("code")
+            return CommandFailed(f"{name}: {_one_line(error['message'])}", kind)
+    lines = (done.stderr.strip() or done.stdout.strip()).splitlines()
+    reason = lines[0] if lines else f"exit status {done.returncode}"
+    return CommandFailed(f"{name}: {_one_line(reason)}")
 
 
-def run(command: Sequence[str], *, timeout: float = TIMEOUT) -> str:
+def run(
+    command: Sequence[str], *, timeout: float = TIMEOUT, cwd: Path | None = None
+) -> str:
     """Run ``command`` and return what it printed.
 
     ``command`` is the name of the command and its arguments, each passed on as
-    it is. Raises ``CommandFailed`` when the command cannot be started, does not
+    it is, in folder ``cwd`` (default: the current one). Raises
+    ``CommandFailed`` when the command cannot be started, does not
     finish within ``timeout`` seconds, is interrupted with Ctrl+C, or exits with
     an error.
     """
@@ -66,6 +78,7 @@ def run(command: Sequence[str], *, timeout: float = TIMEOUT) -> str:
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            cwd=cwd,
             check=False,
         )
     except subprocess.TimeoutExpired:

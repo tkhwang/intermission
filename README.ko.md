@@ -4,11 +4,15 @@
 
 OCTO 는 Office of the CTO 의 줄임말입니다. 소프트웨어 개발자를 위한 agent 입니다.
 
-> 초기 단계입니다. 지금은 입력한 줄을 그대로 다시 보여 주는 것만 합니다. 작업하면서 내용을 더합니다.
+> 초기 단계입니다. 지금은 project 의 branch 에서 coding agent 를 시작하는 일을 합니다. 작업하면서 내용을 더합니다.
 
 ## 준비물
 
 - [uv](https://docs.astral.sh/uv/). Python 3.13 이 없으면 uv 가 내려받습니다.
+- `/start-task` 에 필요한 것:
+  - Herdr.app. `herdr-app` 과 `hc` 명령이 `PATH` 에 있어야 합니다. `tk-octo` 는 Herdr.app 의 terminal 에서 실행합니다.
+  - [workbranch](https://github.com/tkhwang/workbranch). project 가 workbranch 에 등록되어 있어야 합니다.
+  - git. 각 project 에 `user.email` 이 있어야 하고, 그 값이 task 의 owner 가 됩니다.
 
 ## 설치
 
@@ -24,7 +28,23 @@ uv sync
 uv run tk-octo
 ```
 
-한 줄을 입력하면 그대로 다시 출력합니다. Ctrl+D 나 Ctrl+C 로 끝냅니다. Windows 에서는 Ctrl+D 대신 Ctrl+Z 를 누른 뒤 Enter 를 누릅니다.
+message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+D 나 Ctrl+C 로 끝냅니다. Windows 에서는 Ctrl+D 대신 Ctrl+Z 를 누른 뒤 Enter 를 누릅니다.
+
+`/start-task` 는 project 의 branch 에서 coding agent 를 시작합니다.
+
+```text
+> /start-task fix the login bug
+```
+
+1. Herdr space 를 고릅니다. 각 space 옆에 그 space 가 작업하는 workbranch project 가 나옵니다.
+2. 그 project 의 branch 를 고르거나 `(new branch)` 를 고릅니다. 새 branch 는 task type (Enter 를 누르면 `feat`) 과 이름을 묻고, workbranch 의 규칙대로 이름을 짓습니다. `main` 같은 base 에서는 `feat/login`, feature branch `feat/x` 에서는 `feat/x-login` 입니다.
+3. agent 를 고릅니다: claude, codex, grok.
+4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다.
+5. summary 를 읽고 Enter 로 확인합니다 (`n` 은 취소). 이때까지는 아무것도 바꾸지 않습니다.
+
+그다음 tk-octo 는 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보냅니다. agent 가 시작하면서 질문에서 멈추면 tk-octo 가 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
+
+tk-octo 는 task 를 SQLite 파일 `~/.config/tk-octo/octo.db` 에 기록합니다. 다른 파일을 쓰려면 `TK_OCTO_DB` 를 지정합니다.
 
 버전을 보려면:
 
@@ -38,7 +58,7 @@ tk-octo 는 다루는 대상을 ontology 로 적습니다. object type, 그것�
 
 ontology 를 실행하는 엔진은 [nano-onto](https://github.com/JayLZhou/nano-ontology) 입니다. PyPI 에 없어서 소스를 이 저장소의 [`src/tk_octo/_vendor/`](src/tk_octo/_vendor/README.md) 에 넣어 두었고, upstream 의 어느 commit 에서 가져왔는지와 우리가 고친 것을 함께 기록합니다. nano-onto 는 MIT license 입니다. license 는 `src/tk_octo/_vendor/nano_onto.LICENSE` 에 있습니다.
 
-`tk-octo` 명령은 아직 ontology 를 쓰지 않습니다. 직접 해 보려면 엔진의 명령줄을 실행합니다. 명령은 bash, zsh 같은 POSIX shell 기준입니다.
+`/start-task` 는 action `start_task` 를 실행해 task 를 기록합니다. ontology 를 직접 해 보려면 엔진의 명령줄을 실행합니다. 명령은 bash, zsh 같은 POSIX shell 기준입니다.
 
 ```sh
 export NANO_ONTO_SCHEMA=src/tk_octo/ontology/ontology.yaml
@@ -46,12 +66,12 @@ export NANO_ONTO_DB=/tmp/octo.db
 
 uv run python -m tk_octo._vendor.nano_onto.cli validate
 uv run python -m tk_octo._vendor.nano_onto.cli init
-uv run python -m tk_octo._vendor.nano_onto.cli run start_task -p "title=Read the nano-onto source" --actor me --role owner
+uv run python -m tk_octo._vendor.nano_onto.cli run start_task -p project=demo -p branch=feat/readme -p agent=claude -p "title=Read the nano-onto source" --actor me --role owner
 uv run python -m tk_octo._vendor.nano_onto.cli query Task
 uv run python -m tk_octo._vendor.nano_onto.cli audit
 ```
 
-`validate` 는 정의를 검사하고 `init` 은 DB 를 만듭니다. `run` 은 task 를 시작하고, `query` 는 task 목록을 보여 주고, `audit` 는 누가 어떤 action 을 실행했는지 보여 줍니다. DB 는 SQLite 파일이므로 `NANO_ONTO_DB` 는 저장소 밖의 경로로 지정합니다. 두 환경 변수 대신 `--schema <파일>` 과 `--db <파일>` 옵션으로 줄 수도 있습니다.
+`validate` 는 정의를 검사하고 `init` 은 DB 를 만듭니다. `run` 은 task `demo:feat/readme` 를 시작하고, `query` 는 task 목록을 보여 주고, `audit` 는 누가 어떤 action 을 실행했는지 보여 줍니다. DB 는 SQLite 파일이므로 `NANO_ONTO_DB` 는 저장소 밖의 경로로 지정합니다. 두 환경 변수 대신 `--schema <파일>` 과 `--db <파일>` 옵션으로 줄 수도 있습니다.
 
 ## 검사
 
