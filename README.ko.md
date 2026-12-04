@@ -4,12 +4,12 @@
 
 OCTO 는 Office of the CTO 의 줄임말입니다. 소프트웨어 개발자를 위한 agent 입니다.
 
-> 초기 단계입니다. 지금은 project 의 branch 에서 coding agent 를 시작하는 일을 합니다. 작업하면서 내용을 더합니다.
+> 초기 단계입니다. 지금은 project 의 branch 에서 coding agent 를 시작하고, 그 일을 끝내는 일을 합니다. 작업하면서 내용을 더합니다.
 
 ## 준비물
 
 - [uv](https://docs.astral.sh/uv/). Python 3.13 이 없으면 uv 가 내려받습니다.
-- `/start-task` 에 필요한 것:
+- `/start-task` 와 `/complete-task` 에 필요한 것:
   - Herdr.app. `herdr-app` 과 `hc` 명령이 `PATH` 에 있어야 합니다. `tk-octo` 는 Herdr.app 의 terminal 에서 실행합니다.
   - [workbranch](https://github.com/tkhwang/workbranch). project 가 workbranch 에 등록되어 있어야 합니다.
   - git. 각 project 에 `user.email` 이 있어야 하고, 그 값이 task 의 owner 가 됩니다.
@@ -44,7 +44,18 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 
 그다음 tk-octo 는 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보냅니다. agent 가 시작하면서 질문에서 멈추면 tk-octo 가 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
 
-tk-octo 는 task 를 SQLite 파일 `~/.config/tk-octo/octo.db` 에 기록합니다. 다른 파일을 쓰려면 `TK_OCTO_DB` 를 지정합니다.
+`/complete-task` 는 시작한 task 를 끝냅니다.
+
+```text
+> /complete-task
+```
+
+1. started task 가운데 하나를 고릅니다.
+2. summary 를 읽습니다. task, 그 폴더, 그 폴더에서 일하는 Herdr tab 이 나옵니다 (agent 가 아직 일하는 중인 tab 에는 표시가 붙습니다). Enter 로 확인합니다 (`n` 은 취소). 이때까지는 아무것도 바꾸지 않습니다.
+
+그다음 tk-octo 는 task 를 completed 로 기록하고 그 tab 들을 닫습니다. tk-octo 가 도는 tab 은 닫지 않고, 닫지 못한 tab 은 이유와 함께 보여 줍니다. 어느 경우든 task 는 끝납니다. task 폴더와 branch 는 남습니다. task 는 그 owner 만 끝낼 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다. 새 일은 새 branch 로 시작합니다.
+
+tk-octo 는 task 를 SQLite 파일 `~/.config/tk-octo/octo.db` 에 기록합니다. 다른 파일을 쓰려면 `TK_OCTO_DB` 를 지정합니다. 이전 버전의 tk-octo 가 만든 DB 는 쓸 수 없습니다. tk-octo 는 그 사실을 알리고 DB 를 건드리지 않습니다. 지우거나 `TK_OCTO_DB` 로 다른 파일을 지정하면 새로 시작합니다.
 
 버전을 보려면:
 
@@ -54,11 +65,11 @@ uv run tk-octo --version
 
 ## Ontology
 
-tk-octo 는 다루는 대상을 ontology 로 적습니다. object type, 그것을 바꾸는 action, 각 action 을 실행할 수 있는 role 로 이루어집니다. 정의는 [`src/tk_octo/ontology/ontology.yaml`](src/tk_octo/ontology/ontology.yaml) 파일 하나입니다. 지금은 object type `Task` 와 action `start_task` 가 하나씩 있습니다.
+tk-octo 는 다루는 대상을 ontology 로 적습니다. object type, 그것을 바꾸는 action, 각 action 을 실행할 수 있는 role 로 이루어집니다. 정의는 [`src/tk_octo/ontology/ontology.yaml`](src/tk_octo/ontology/ontology.yaml) 파일 하나입니다. 지금은 object type `Task` 하나와 action `start_task`, `complete_task` 둘이 있습니다.
 
 ontology 를 실행하는 엔진은 [nano-onto](https://github.com/JayLZhou/nano-ontology) 입니다. PyPI 에 없어서 소스를 이 저장소의 [`src/tk_octo/_vendor/`](src/tk_octo/_vendor/README.md) 에 넣어 두었고, upstream 의 어느 commit 에서 가져왔는지와 우리가 고친 것을 함께 기록합니다. nano-onto 는 MIT license 입니다. license 는 `src/tk_octo/_vendor/nano_onto.LICENSE` 에 있습니다.
 
-`/start-task` 는 action `start_task` 를 실행해 task 를 기록합니다. ontology 를 직접 해 보려면 엔진의 명령줄을 실행합니다. 명령은 bash, zsh 같은 POSIX shell 기준입니다.
+`/start-task` 는 action `start_task` 를 실행해 task 를 기록하고, `/complete-task` 는 `complete_task` 로 끝냅니다. ontology 를 직접 해 보려면 엔진의 명령줄을 실행합니다. 명령은 bash, zsh 같은 POSIX shell 기준입니다.
 
 ```sh
 export NANO_ONTO_SCHEMA=src/tk_octo/ontology/ontology.yaml

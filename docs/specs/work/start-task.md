@@ -18,9 +18,9 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 고르기와 확인까지는 아무것도 바꾸지 않는다. 번호가 아니거나 범위 밖인 답은 `Type a number from 1 to N.` 을 보이고 다시 묻는다.
 
-1. **space**: Herdr.app 의 space 를 모두 보인다. 이름 뒤에 짝지은 project 를 붙이고 (`octo (tk-octo)`), project 가 아닌 space 에는 `(not a workbranch project)` 를 붙인다. 그것을 고르면 이유를 보이고 멈춘다.
+1. **space**: Herdr.app 의 space 를 모두 `[<project>] <branch>` 로 보인다. branch 는 space 의 terminal 이 일하는 task 폴더의 branch 다 (`[tk-octo] feat/a`). task 폴더에서 일하지 않는 space 는 branch 대신 space 이름을 보이고 (`[tk-octo] octo`), project 가 아닌 space 는 `[-] <space 이름>` 이다. 그것을 고르면 이유를 보이고 멈춘다.
 2. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다. 없으면 이유를 보이고 멈춘다.
-3. **branch**: project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. 이미 Task 가 있는 branch 에는 `(task started)` 를 붙이고, 고르면 이유를 보이고 다시 묻는다.
+3. **branch**: project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)` 이고 고르면 `<branch> already has a task: choose another.`, completed 면 `(task completed)` 이고 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다.
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
 6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
@@ -60,7 +60,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 - type 은 `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `ci`, `build`, `revert` 가운데 하나다. 그 밖의 답은 다시 묻는다.
 - 이름은 `[A-Za-z0-9._-]` 로만 쓰고 `.`, `..` 은 안 된다. `BRANCH_PREFIX` 는 project 의 `.workbranch.config` 에서 읽고, 없으면 `feature` 다.
-- 정한 branch 이름이 `git check-ref-format --branch` 를 통과하지 못하거나, 이미 Task 가 있거나, task 의 branch 또는 폴더와 겹치면 이유를 보이고 이름을 다시 묻는다. project 의 모든 repo 에서 같은 이름의 branch (local 또는 `origin`) 나 그 이름을 막는 branch (`feat/login` 에 대한 `feat` 이나 `feat/login/x`) 가 있어도 다시 묻는다. git 이 중단되거나 답하지 않으면 다시 묻지 않고 멈춘다.
+- 정한 branch 이름이 `git check-ref-format --branch` 를 통과하지 못하거나, 이미 Task 가 있거나 (started 든 completed 든), task 의 branch 또는 폴더와 겹치면 이유를 보이고 이름을 다시 묻는다. project 의 모든 repo 에서 같은 이름의 branch (local 또는 `origin`) 나 그 이름을 막는 branch (`feat/login` 에 대한 `feat` 이나 `feat/login/x`) 가 있어도 다시 묻는다. git 이 중단되거나 답하지 않으면 다시 묻지 않고 멈춘다.
 - feature base 의 이름이 task 폴더에 쓸 수 없는 글자를 담으면 (`feat/café`) 이름을 묻기 전에 이유를 보이고 멈춘다.
 - `workbranch add` 는 project 최상위에서 입력 없이 (`stdin` 은 비어 있음) 300초까지 기다려 실행한다. 만든 뒤 목록을 다시 읽어, 그 폴더가 없거나 branch 가 정한 이름과 다르면 실패로 본다.
 
@@ -82,7 +82,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 - DB 는 사용자당 하나이고 모든 project 의 Task 를 담는다. 경로는 `TK_OCTO_DB` 가 있으면 그 값, 없거나 비었으면 `~/.config/tk-octo/octo.db` 다. `XDG_CONFIG_HOME` 은 보지 않는다.
 - DB 는 Task 를 처음 기록할 때 만든다. 폴더는 사용자만 읽을 수 있게 (0700) 만든다. `--version`, `--help`, 안내, 취소, 멈춤에서는 파일과 폴더가 생기지 않는다.
 - 개발자의 shell 에 있는 `NANO_ONTO_*` 는 DB 를 바꾸지 않는다. `NANO_ONTO_GRAPH` 가 있어도 SQLite 파일 하나만 생긴다.
-- DB 가 다른 정의를 따르거나 열 수 없으면 branch 목록을 보이기 전에 `The database <경로> cannot be used: <이유>` 를 보이고 멈춘다.
+- DB 를 열 수 없으면 branch 목록을 보이기 전에 `The database <경로> cannot be used: <이유>` 를 보이고 멈춘다. DB 가 다른 정의를 따르면 (이전 버전의 tk-octo 가 만든 DB 등) `The database <경로> was made by another version of tk-octo: delete it or set TK_OCTO_DB to start a new one.` 을 보이고 멈춘다. 어느 경우든 DB 를 바꾸거나 지우지 않는다.
 - Task 의 owner 와 실행 기록의 actor 는 git `user.email`, role 은 `owner` 다. email 은 DB 와 화면에만 남는다.
 
 ## 바깥 명령
@@ -94,13 +94,15 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 | 파일 | 맡는 것 |
 |---|---|
-| `start_task.py` | 흐름. Protocol 다섯 (`Console`, `Spaces`, `Projects`, `Accounts`, `Tasks`) 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
+| `flow.py` | 흐름이 함께 쓰는 것: 타입, Protocol 다섯 (`Console`, `Spaces`, `Projects`, `Accounts`, `Tasks`), 번호 고르기 (`choose`) 와 확인 (`confirm`) |
+| `start_task.py` | `/start-task` 흐름. `flow.py` 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
+| `complete_task.py` | `/complete-task` 흐름 (`docs/specs/work/complete-task.md`). 같은 규칙을 따른다 |
 | `herdr.py` | Herdr.app (`herdr-app`, `hc`) |
 | `workbranch.py` | workbranch 와 새 branch 이름 규칙 |
 | `git.py` | git |
-| `tasks.py` | DB 와 ontology (`start_task`) |
+| `tasks.py` | DB 와 ontology (`start_task`, `complete_task`) |
 | `_process.py` | 바깥 명령 실행과 오류 한 줄 |
-| `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task` |
+| `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task`, `run_complete_task` |
 
 ## 테스트
 

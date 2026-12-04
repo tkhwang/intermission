@@ -1,8 +1,8 @@
 """Tasks: the database in which tk-octo records the work it started.
 
-The database follows the tk-octo ontology, and a task is recorded by running
-the ``start_task`` action. This is the only module of ``work`` that reaches the
-ontology.
+The database follows the tk-octo ontology: a task is recorded by running the
+``start_task`` action and ended by running ``complete_task``. This is the only
+module of ``work`` that reaches the ontology.
 """
 
 import os
@@ -19,7 +19,7 @@ from tk_octo.ontology import (
     load_ontology,
     open_engine,
 )
-from tk_octo.work.start_task import Failed
+from tk_octo.work.flow import Failed, TaskRecord
 
 
 def database_path() -> Path:
@@ -33,9 +33,32 @@ def database_path() -> Path:
 
 
 def _unusable(database: Path, error: Exception) -> Failed:
-    """Return the failure of a database that cannot be used, with its reason."""
+    """Return the failure of a database that cannot be used, with its reason.
+
+    A database that follows another definition of the ontology was made by
+    another version of tk-octo. tk-octo does not move it to its own definition:
+    the user starts a new one.
+    """
+    if isinstance(error, VersionError):
+        return Failed(
+            f"The database {database} was made by another version of tk-octo: "
+            "delete it or set TK_OCTO_DB to start a new one."
+        )
     reason = " ".join(str(error).split())
     return Failed(f"The database {database} cannot be used: {reason}")
+
+
+def _existing() -> Path | None:
+    """Return the path of the database when it exists, and None when it does not.
+
+    Raises ``Failed`` when it cannot be told whether it exists.
+    """
+    database = database_path()
+    try:
+        found = database.exists()
+    except OSError as error:
+        raise _unusable(database, error) from error
+    return database if found else None
 
 
 @contextmanager
@@ -64,21 +87,38 @@ class TaskDatabase:
         agent = load_ontology().action_types["start_task"].parameters["agent"]
         return [str(kind) for kind in agent.enum or ()]
 
-    def started(self, project: str) -> set[str]:
-        """Return the branches of ``project`` whose task was started.
+    def tasks_of(self, project: str) -> dict[str, str]:
+        """Return the status of the task of each branch of ``project`` that has one.
 
         A database that does not exist yet has no task, and is not created.
         """
-        database = database_path()
-        try:
-            found = database.exists()
-        except OSError as error:
-            raise _unusable(database, error) from error
-        if not found:
-            return set()
+        database = _existing()
+        if database is None:
+            return {}
         with _opened(database) as engine:
             tasks = engine.query("Task", where={"project": project}, limit=None)
-            return {task["branch"] for task in tasks}
+            return {task["branch"]: task["status"] for task in tasks}
+
+    def open_tasks(self) -> list[TaskRecord]:
+        """Return the tasks that are started and not completed, by their keys.
+
+        A database that does not exist yet has no task, and is not created.
+        """
+        database = _existing()
+        if database is None:
+            return []
+        with _opened(database) as engine:
+            tasks = engine.query("Task", where={"status": "started"}, limit=None)
+        return [
+            TaskRecord(
+                task["project"],
+                task["branch"],
+                task["agent"],
+                task["title"],
+                task["owner"],
+            )
+            for task in sorted(tasks, key=lambda task: task["task_id"])
+        ]
 
     def start(
         self, project: str, branch: str, agent: str, title: str, owner: str
@@ -97,5 +137,22 @@ class TaskDatabase:
             raise _unusable(database, error) from error
         with _opened(database) as engine:
             result = engine.execute("start_task", params, Actor(owner, "owner"))
+        if not result.ok:
+            raise Failed("; ".join(result.messages) or result.status)
+
+    def complete(self, task: TaskRecord, owner: str) -> None:
+        """Record that ``owner`` completed ``task``.
+
+        Raises ``Failed`` with the engine's reason when the engine does not run
+        the action: the task is not started, or ``owner`` does not own it. A
+        database that does not exist yet has no task, and is not created.
+        """
+        database = _existing()
+        if database is None:
+            raise Failed(f"Task '{task.key}' not found")
+        with _opened(database) as engine:
+            result = engine.execute(
+                "complete_task", {"task": task.key}, Actor(owner, "owner")
+            )
         if not result.ok:
             raise Failed("; ".join(result.messages) or result.status)

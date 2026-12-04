@@ -1,4 +1,4 @@
-"""Tests for starting work: the /start-task command.
+"""Tests for starting and completing work: /start-task and /complete-task.
 
 Every test runs in a sandbox, where the only ``herdr-app``, ``hc`` and
 ``workbranch`` are the fake commands the test installs. None of them has to be
@@ -25,11 +25,20 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tk_octo.ontology import Actor, Engine, open_engine
-from tk_octo.work import Cancelled, run_start_task, start_task
+from tk_octo.work import Cancelled, complete_task, run_start_task, start_task
 from tk_octo.work._process import CommandFailed, run
+from tk_octo.work.flow import (
+    Agent,
+    Branch,
+    Failed,
+    FoundTab,
+    Project,
+    Space,
+    Tab,
+    TaskRecord,
+)
 from tk_octo.work.git import Git
 from tk_octo.work.herdr import Herdr
-from tk_octo.work.start_task import Agent, Branch, Failed, Project, Space, Tab
 from tk_octo.work.tasks import TaskDatabase, database_path
 from tk_octo.work.workbranch import TASK_TYPES, Workbranch, new_branch, parent_branch
 
@@ -102,12 +111,13 @@ def app_space(
     space_id: str,
     name: str,
     folder: Path | None,
-    *tabs: tuple[str, list[str]],
+    *tabs: tuple[str, list[str]] | tuple[str, list[str], str],
     machine: str | None = None,
 ) -> dict[str, object]:
     """Return a space as ``herdr-app ls`` describes it.
 
-    Each of ``tabs`` is the id of a tab and the terminals in it.
+    Each of ``tabs`` is the id of a tab and the terminals in it, and its name
+    when the test gives one.
     """
     return {
         "id": space_id,
@@ -117,16 +127,16 @@ def app_space(
         "active": False,
         "tabs": [
             {
-                "id": tab_id,
-                "name": "1",
+                "id": tab[0],
+                "name": tab[2] if len(tab) == 3 else "1",
                 "active": True,
                 "settled": False,
                 "terminals": [
                     {"terminal": terminal, "pane": f"p-{terminal}", "status": None}
-                    for terminal in terminals
+                    for terminal in tab[1]
                 ],
             }
-            for tab_id, terminals in tabs
+            for tab in tabs
         ],
     }
 
@@ -137,13 +147,20 @@ def app_lists(sandbox: "Sandbox", *spaces: dict[str, object]) -> None:
 
 
 def hc_shows(
-    sandbox: "Sandbox", terminal: str, started: Path, now: Path | None = None
+    sandbox: "Sandbox",
+    terminal: str,
+    started: Path,
+    now: Path | None = None,
+    status: str | None = None,
 ) -> None:
-    """Prepare ``hc get`` for a terminal: where it started, and where it is now."""
+    """Prepare ``hc get`` for a terminal: where it started, and where it is now.
+
+    ``status`` is the state of the agent that runs in it, if one does.
+    """
     shown = {
         "address": terminal,
         "state": "live",
-        "status": None,
+        "status": status and {"app": "claude-code", "state": status},
         "cwd": str(started),
         "foreground": {"cwd": str(now or started), "name": "zsh"},
     }
@@ -233,8 +250,10 @@ def git(*args: str | Path) -> None:
 def test_herdr_is_unavailable_when_it_is_not_installed() -> None:
     reason = Herdr().unavailable()
 
-    assert reason is not None
-    assert "Herdr is not installed" in reason
+    assert reason == (
+        "Herdr is not installed: tk-octo needs the herdr-app and hc commands "
+        "of Herdr.app."
+    )
 
 
 @pytest.mark.parametrize("installed", ["herdr-app", "hc"])
@@ -260,8 +279,7 @@ def test_herdr_is_unavailable_outside_a_herdr_terminal(
 
     reason = Herdr().unavailable()
 
-    assert reason is not None
-    assert "Not in a Herdr terminal" in reason
+    assert reason == "Not in a Herdr terminal: run tk-octo in a terminal of Herdr.app."
 
 
 def test_herdr_is_available_in_a_herdr_terminal(
@@ -276,8 +294,9 @@ def test_herdr_is_available_in_a_herdr_terminal(
 def test_workbranch_is_unavailable_when_it_is_not_installed() -> None:
     reason = Workbranch().unavailable()
 
-    assert reason is not None
-    assert "workbranch is not installed" in reason
+    assert reason == (
+        "workbranch is not installed: tk-octo needs the workbranch command."
+    )
 
 
 def test_workbranch_is_available_when_it_is_installed(sandbox: "Sandbox") -> None:
@@ -345,7 +364,7 @@ def test_tasks_database_is_in_the_home_folder_by_default(
 def test_tasks_of_a_database_that_does_not_exist_yet_are_none(
     sandbox: "Sandbox",
 ) -> None:
-    assert TaskDatabase().started("tk-octo") == set()
+    assert TaskDatabase().tasks_of("tk-octo") == {}
     assert sandbox.created() == []
 
 
@@ -361,12 +380,12 @@ def test_tasks_are_recorded_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
             "branch": "feat/x",
             "agent": "codex",
             "title": "fix the login bug",
-            "status": "open",
+            "status": "started",
             "owner": OWNER,
         }
     ]
-    assert tasks.started("tk-octo") == {"feat/x"}
-    assert tasks.started("other") == set()
+    assert tasks.tasks_of("tk-octo") == {"feat/x": "started"}
+    assert tasks.tasks_of("other") == {}
     assert stat.S_IMODE(sandbox.database.parent.stat().st_mode) == 0o700
     assert list(sandbox.home.iterdir()) == []
 
@@ -427,28 +446,149 @@ def test_tasks_database_of_another_ontology_is_a_reason_and_is_closed(
     sandbox: "Sandbox",
 ) -> None:
     make_database_of_another_ontology(sandbox.database)
+    before = (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns)
     tasks = TaskDatabase()
 
     # Python warns when a SQLite connection is dropped without being closed.
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         with pytest.raises(Failed) as looking:
-            tasks.started("tk-octo")
+            tasks.tasks_of("tk-octo")
         with pytest.raises(Failed) as recording:
             tasks.start("tk-octo", "feat/x", "claude", "fix the login bug", OWNER)
         reasons = [str(looking.value), str(recording.value)]
         del looking, recording
         gc.collect()
 
-    for reason in reasons:
-        assert str(sandbox.database) in reason
-        assert "ontology" in reason
-        assert "\n" not in reason
+    expected = (
+        f"The database {sandbox.database} was made by another version of tk-octo: "
+        "delete it or set TK_OCTO_DB to start a new one."
+    )
+    assert reasons == [expected, expected]
+    assert (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns) == (
+        before
+    )
     assert [
         str(warning.message)
         for warning in caught
         if issubclass(warning.category, ResourceWarning)
     ] == []
+
+
+def test_tasks_tell_the_status_of_each_branch(sandbox: "Sandbox") -> None:
+    tasks = TaskDatabase()
+    tasks.start("tk-octo", "feat/x", "claude", "first", OWNER)
+    tasks.start("tk-octo", "feat/y", "claude", "second", OWNER)
+    engine = open_engine(sandbox.database)
+    with closing(engine.store):
+        engine.execute(
+            "complete_task", {"task": "tk-octo:feat/x"}, Actor(OWNER, "owner")
+        )
+
+    assert tasks.tasks_of("tk-octo") == {"feat/x": "completed", "feat/y": "started"}
+
+
+def test_open_tasks_are_the_started_ones_in_the_order_of_their_keys(
+    sandbox: "Sandbox",
+) -> None:
+    tasks = TaskDatabase()
+    tasks.start("tk-octo", "fix/b", "codex", "second", OWNER)
+    tasks.start("tk-octo", "feat/a", "claude", "first", OWNER)
+    tasks.start("other", "feat/c", "grok", "done", "lee@example.com")
+    engine = open_engine(sandbox.database)
+    with closing(engine.store):
+        engine.execute(
+            "complete_task", {"task": "other:feat/c"}, Actor("lee@example.com", "owner")
+        )
+
+    assert tasks.open_tasks() == [
+        TaskRecord("tk-octo", "feat/a", "claude", "first", OWNER),
+        TaskRecord("tk-octo", "fix/b", "codex", "second", OWNER),
+    ]
+    assert tasks.open_tasks()[0].key == "tk-octo:feat/a"
+
+
+def test_open_tasks_of_a_database_that_does_not_exist_yet_are_none(
+    sandbox: "Sandbox",
+) -> None:
+    assert TaskDatabase().open_tasks() == []
+    assert sandbox.created() == []
+
+
+def test_tasks_complete_the_task_of_its_owner(sandbox: "Sandbox") -> None:
+    tasks = TaskDatabase()
+    tasks.start("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+
+    tasks.complete(tasks.open_tasks()[0], OWNER)
+
+    assert recorded(sandbox.database) == [
+        {
+            "task_id": "tk-octo:feat/x",
+            "project": "tk-octo",
+            "branch": "feat/x",
+            "agent": "codex",
+            "title": "fix the login bug",
+            "status": "completed",
+            "owner": OWNER,
+        }
+    ]
+    assert tasks.open_tasks() == []
+
+
+@pytest.mark.parametrize(
+    ("actor", "reason"),
+    [
+        pytest.param(
+            "lee@example.com",
+            "denied: Only the owner of the task completes it.",
+            id="not-the-owner",
+        ),
+        pytest.param(OWNER, "denied: The task is not started.", id="completed"),
+    ],
+)
+def test_tasks_pass_on_why_the_engine_did_not_complete(
+    sandbox: "Sandbox", actor: str, reason: str
+) -> None:
+    tasks = TaskDatabase()
+    tasks.start("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+    task = tasks.open_tasks()[0]
+    if actor == OWNER:
+        tasks.complete(task, OWNER)
+    status = recorded(sandbox.database)[0]["status"]
+
+    with pytest.raises(Failed) as failed:
+        tasks.complete(task, actor)
+
+    assert str(failed.value) == reason
+    assert recorded(sandbox.database)[0]["status"] == status
+
+
+def test_tasks_complete_nothing_without_a_database(sandbox: "Sandbox") -> None:
+    with pytest.raises(Failed) as failed:
+        TaskDatabase().complete(
+            TaskRecord("tk-octo", "feat/x", "claude", "x", OWNER), OWNER
+        )
+
+    assert str(failed.value) == "Task 'tk-octo:feat/x' not found"
+    assert sandbox.created() == []
+
+
+def test_tasks_database_of_another_ontology_is_a_reason_for_completing(
+    sandbox: "Sandbox",
+) -> None:
+    make_database_of_another_ontology(sandbox.database)
+    tasks = TaskDatabase()
+
+    with pytest.raises(Failed) as listing:
+        tasks.open_tasks()
+    with pytest.raises(Failed) as completing:
+        tasks.complete(TaskRecord("tk-octo", "feat/x", "claude", "x", OWNER), OWNER)
+
+    assert str(listing.value).endswith(
+        "was made by another version of tk-octo: "
+        "delete it or set TK_OCTO_DB to start a new one."
+    )
+    assert str(completing.value) == str(listing.value)
 
 
 def test_tasks_database_that_is_not_a_database_is_a_reason(
@@ -458,7 +598,7 @@ def test_tasks_database_that_is_not_a_database_is_a_reason(
     sandbox.database.write_bytes(b"not a database" * 100)
 
     with pytest.raises(Failed) as failed:
-        TaskDatabase().started("tk-octo")
+        TaskDatabase().tasks_of("tk-octo")
 
     assert str(sandbox.database) in str(failed.value)
     assert "\n" not in str(failed.value)
@@ -507,6 +647,57 @@ def test_herdr_lists_the_spaces_with_their_folders(
         ["herdr-app", "ls"],
         *[["hc", "get", t, "--json"] for t in ("t1", "t2", "t3", "t4", "t6")],
     ]
+
+
+def test_herdr_finds_the_tabs_that_work_in_a_folder(
+    sandbox: "Sandbox", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every terminal of a tab must be in the folder, a folder below it included."""
+    task, other = tmp_path / "feat-a", tmp_path / "feat-b"
+    sandbox.install("herdr-app", "hc")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t8")
+    app_lists(
+        sandbox,
+        app_space(
+            "sp1",
+            "octo",
+            tmp_path,
+            ("tb1", ["t1"], "feat/a"),
+            ("tb2", ["t2", "t3"], "mixed"),
+            ("tb3", ["t4"], "feat/b"),
+            ("tb4", ["t5", "t6"], "below"),
+        ),
+        app_space("sp2", "notes", None, ("tb5", ["t7"], "gone"), ("tb6", ["t8"], "me")),
+        app_space("sp3", "remote", task, ("tb7", ["t9"], "far"), machine="vps"),
+    )
+    hc_shows(sandbox, "t1", task, status="working")
+    hc_shows(sandbox, "t2", task)
+    hc_shows(sandbox, "t3", other)
+    hc_shows(sandbox, "t4", other)
+    hc_shows(sandbox, "t5", tmp_path, now=task / "src", status="idle")
+    hc_shows(sandbox, "t6", task / "docs")
+    hc_fails(sandbox, "get", "t7", kind="not_found", message="no terminal", exit=3)
+    hc_shows(sandbox, "t8", task)
+
+    found = Herdr().tabs_in(task)
+
+    assert found == [
+        FoundTab("tb1", "feat/a", "octo", working=True, own=False),
+        FoundTab("tb4", "below", "octo", working=False, own=False),
+        FoundTab("tb6", "me", "notes", working=False, own=True),
+    ]
+    assert ["hc", "get", "t9", "--json"] not in sandbox.calls()
+
+
+def test_herdr_finds_no_tab_in_a_folder_no_terminal_works_in(
+    sandbox: "Sandbox", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox.install("herdr-app", "hc")
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
+    app_lists(sandbox, app_space("sp1", "octo", tmp_path, ("tb1", ["t1"], "1")))
+    hc_shows(sandbox, "t1", tmp_path)
+
+    assert Herdr().tabs_in(tmp_path / "feat-a") == []
 
 
 def test_herdr_terminal_that_cannot_be_asked_is_a_reason(sandbox: "Sandbox") -> None:
@@ -575,7 +766,7 @@ def test_herdr_closes_the_tab_it_opened(sandbox: "Sandbox") -> None:
     sandbox.install("herdr-app")
     sandbox.reply("herdr-app", "do", "tab.close", stdout="{}")
 
-    Herdr().close_tab(Tab("tb9", "t7"))
+    Herdr().close_tab("tb9")
 
     assert sandbox.calls() == [
         ["herdr-app", "do", "tab.close", "--id", "tb9", "--confirmed", "true"]
@@ -921,6 +1112,32 @@ def test_workbranch_matches_each_space_to_the_project_its_folder_is_in(
     assert sandbox.calls() == [["workbranch", "list", "--global", "--json"]]
 
 
+def test_workbranch_finds_a_project_by_its_name(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.install("workbranch")
+    workbranch_lists(
+        sandbox,
+        listed_project(tmp_path / "tk-octo", ("feat-a", "feat/a")),
+        listed_project(tmp_path / "notes"),
+    )
+
+    found = Workbranch().project_named("tk-octo")
+
+    assert found is not None
+    assert (found.name, found.root) == ("tk-octo", tmp_path / "tk-octo")
+    assert found.branches == (Branch("feat/a", tmp_path / "tk-octo" / "feat-a"),)
+
+
+def test_workbranch_has_no_project_by_a_name_it_does_not_list(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.install("workbranch")
+    workbranch_lists(sandbox, listed_project(tmp_path / "notes"))
+
+    assert Workbranch().project_named("tk-octo") is None
+
+
 def project_with_a_repo(root: Path) -> Project:
     """Create the base worktree of a project as a real git repository."""
     base = root / "_base" / "tk-octo"
@@ -1037,7 +1254,7 @@ SUMMARY = "\n".join(
 OPEN_TAB = ("open_tab", "w1", str(ROOT / "feat-a"), "feat/a", "claude")
 START_AGENT = ("start_agent", "t7")
 RECORD = ("start", "tk-octo", "feat/a", "claude", "fix the login bug", OWNER)
-CLOSE_TAB = ("close_tab", "t7")
+CLOSE_TAB = ("close_tab", "tb9")
 READ = ("read", "t7")
 PRESS_ENTER = ("press_enter", "t7")
 WAIT = ("wait", "t7")
@@ -1058,7 +1275,11 @@ class World:
     no_workbranch: str | None = None
     spaces_listed: Sequence[Space] = (OCTO, NOTES)
     email_set: str | None = OWNER
-    tasks_started: set[str] = field(default_factory=set)
+    tasks: dict[str, str] = field(default_factory=dict)
+    open_records: list[TaskRecord] = field(default_factory=list)
+    tabs: list[FoundTab] = field(default_factory=list)
+    tabs_later: list[FoundTab] | None = None
+    tabs_read: int = 0
     started_agent: Agent = READY
     settled: list[Agent] = field(default_factory=lambda: [READY])
     project: Project = PROJECT
@@ -1087,6 +1308,19 @@ class World:
         )
         return console
 
+    def completing(self, *answers: str) -> "Script":
+        """Run /complete-task with these answers and return its console."""
+        console = Script(*answers)
+        complete_task.run(
+            "",
+            console,
+            spaces=FakeHerdr(self),
+            projects=FakeWorkbranch(self),
+            accounts=FakeGit(self),
+            tasks=FakeTasks(self),
+        )
+        return console
+
 
 @dataclass
 class FakeHerdr:
@@ -1102,8 +1336,18 @@ class FakeHerdr:
         self.world.did("open_tab", space.id, str(folder), label, kind)
         return TAB
 
-    def close_tab(self, tab: Tab) -> None:
-        self.world.did("close_tab", tab.terminal)
+    def close_tab(self, tab_id: str) -> None:
+        self.world.did("close_tab", tab_id)
+
+    def tabs_in(self, folder: Path) -> Sequence[FoundTab]:
+        """Find the tabs; a second look finds ``tabs_later`` when it is set."""
+        self.world.tabs_read += 1
+        again = self.world.tabs_read > 1
+        if ("tabs_in_again" if again else "tabs_in") in self.world.failing:
+            raise Failed("hc: the terminals cannot be read")
+        if again and self.world.tabs_later is not None:
+            return self.world.tabs_later
+        return self.world.tabs
 
     def start_agent(self, tab: Tab) -> Agent:
         self.world.did("start_agent", tab.terminal)
@@ -1132,7 +1376,14 @@ class FakeWorkbranch:
         return self.world.no_workbranch
 
     def projects_of(self, spaces: Sequence[Space]) -> dict[str, Project]:
-        return {space.id: self.world.project for space in spaces if space == OCTO}
+        return {
+            space.id: self.world.project
+            for space in spaces
+            if any(folder.is_relative_to(ROOT) for folder in space.folders)
+        }
+
+    def project_named(self, name: str) -> Project | None:
+        return self.world.project if name == self.world.project.name else None
 
     def task_types(self) -> Sequence[str]:
         return TASK_TYPES
@@ -1171,15 +1422,23 @@ class FakeTasks:
     def agents(self) -> Sequence[str]:
         return ("claude", "codex", "grok")
 
-    def started(self, project: str) -> set[str]:
-        if "started" in self.world.failing:
+    def tasks_of(self, project: str) -> dict[str, str]:
+        if "tasks_of" in self.world.failing:
             raise Failed("The database cannot be used: it follows another ontology")
-        return self.world.tasks_started
+        return self.world.tasks
 
     def start(
         self, project: str, branch: str, agent: str, title: str, owner: str
     ) -> None:
         self.world.did("start", project, branch, agent, title, owner)
+
+    def open_tasks(self) -> Sequence[TaskRecord]:
+        if "open_tasks" in self.world.failing:
+            raise Failed("The database cannot be used: it follows another ontology")
+        return self.world.open_records
+
+    def complete(self, task: TaskRecord, owner: str) -> None:
+        self.world.did("complete", task.key, owner)
 
 
 def test_flow_starts_the_agent_records_the_task_then_sends_the_summary() -> None:
@@ -1257,8 +1516,18 @@ def test_flow_lists_every_space_and_marks_those_outside_a_project() -> None:
 
     console = world.flow("fix the login bug", "1")
 
+    assert console.shown[0] == ("Spaces:\n  1) [tk-octo] octo\n  2) [-] notes")
+
+
+def test_flow_names_a_space_in_a_task_folder_by_its_branch() -> None:
+    world = World(
+        spaces_listed=(OCTO, Space("w3", "feat-a", (ROOT / "feat-a" / "src",)), NOTES)
+    )
+
+    console = world.flow("fix the login bug", "")
+
     assert console.shown[0] == (
-        "Spaces:\n  1) octo (tk-octo)\n  2) notes (not a workbranch project)"
+        "Spaces:\n  1) [tk-octo] octo\n  2) [tk-octo] feat/a\n  3) [-] notes"
     )
 
 
@@ -1275,7 +1544,7 @@ def test_flow_takes_the_branch_and_the_agent_that_were_chosen() -> None:
 
 
 def test_flow_marks_a_started_branch_and_asks_for_another() -> None:
-    world = World(tasks_started={"fix/b"})
+    world = World(tasks={"fix/b": "started"})
 
     console = world.flow("fix the login bug", "1", "2", "1", "1", "")
 
@@ -1286,8 +1555,38 @@ def test_flow_marks_a_started_branch_and_asks_for_another() -> None:
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
 
 
+def test_flow_marks_a_completed_branch_and_asks_for_another() -> None:
+    world = World(tasks={"fix/b": "completed"})
+
+    console = world.flow("fix the login bug", "1", "2", "1", "1", "")
+
+    assert console.shown[2] == (
+        "Branches of tk-octo:\n  1) feat/a\n  2) fix/b (task completed)\n"
+        "  3) (new branch)"
+    )
+    assert "fix/b has a completed task: start new work on a new branch." in (
+        console.shown
+    )
+    assert console.answers == []
+    assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
+
+
+def test_flow_new_branch_name_of_a_completed_task_is_asked_again() -> None:
+    world = World(tasks={"feat/login": "completed"})
+
+    console = world.flow("fix it", "1", "3", "", "login", "login2", "1", "")
+
+    assert "feat/login already has a task: choose another name." in console.shown
+    assert world.calls[0] == (
+        "add",
+        "tk-octo",
+        "feat/login2",
+        str(ROOT / "feat-login2"),
+    )
+
+
 def test_flow_offers_a_new_branch_when_every_branch_has_a_task() -> None:
-    world = World(tasks_started={"feat/a", "fix/b"})
+    world = World(tasks={"feat/a": "started", "fix/b": "started"})
 
     console = world.flow("fix the login bug", "1", "3", "", "login")
 
@@ -1304,7 +1603,7 @@ def test_flow_stops_at_a_space_that_is_not_a_project() -> None:
 
     console = world.flow("fix the login bug", "2")
 
-    assert "notes (not a workbranch project)" in "\n".join(console.shown)
+    assert "2) [-] notes" in "\n".join(console.shown)
     assert "not a workbranch project" in console.shown[-1]
     assert "\n" not in console.shown[-1]
     assert world.calls == []
@@ -1321,7 +1620,7 @@ def test_flow_stops_before_the_confirmation_without_an_email() -> None:
 
 
 def test_flow_stops_before_the_branches_when_the_database_is_unusable() -> None:
-    world = World(failing={"started"})
+    world = World(failing={"tasks_of"})
 
     console = world.flow("fix the login bug", "1", "1", "1", "")
 
@@ -1649,7 +1948,7 @@ def test_e2e_start_task_starts_the_agent_and_records_the_task(
     assert task["branch"] == "feat/a"
     assert task["agent"] == "claude"
     assert task["title"] == "로그인 버그"
-    assert task["status"] == "open"
+    assert task["status"] == "started"
     assert task["owner"] == OWNER
     for word in ("tk-octo:feat/a", "claude", "octo"):
         assert word in last_line(done)
@@ -1707,6 +2006,165 @@ def test_e2e_started_branch_is_marked_and_cannot_be_started_again(
     }
 
 
+def the_agent_tab_is_listed(sandbox: "Sandbox", tmp_path: Path, root: Path) -> None:
+    """Let the next ``herdr-app ls`` show the tab /start-task opened.
+
+    The agent ``t7`` works in the task folder of ``feat/a``. tk-octo's own
+    terminal ``t1`` works there too, in the tab ``tb1``.
+    """
+    app_lists(
+        sandbox,
+        app_space(
+            "w1",
+            "octo",
+            tmp_path / "elsewhere",
+            ("tb1", ["t1"], "1"),
+            ("tb9", ["t7"], "feat/a"),
+        ),
+        app_space("w2", "notes", tmp_path / "notes", ("tb2", ["t2"])),
+    )
+    hc_shows(sandbox, AGENT, root / "feat-a", status="working")
+
+
+def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    the_agent_tab_is_listed(sandbox, tmp_path, root)
+    summary = "\n".join(
+        [
+            "Action: complete_task",
+            "Object: Task tk-octo:feat/a",
+            "Request: 로그인 버그",
+            "Agent: claude",
+            f"Folder: {root / 'feat-a'}",
+            "Tabs: 1 in octo (tk-octo, stays open), feat/a in octo (working)",
+        ]
+    )
+
+    done = tk_octo(sandbox, "/complete-task\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert "Started tasks:\n  1) tk-octo:feat/a — 로그인 버그\n" in done.stdout
+    assert summary + "\nComplete? [Y/n] " in done.stdout
+    assert "tk-octo runs in 1 in octo: close it yourself when you are done." in (
+        done.stdout
+    )
+    assert last_line(done) == "Completed Task tk-octo:feat/a."
+    [task] = recorded(sandbox.database)
+    assert (task["task_id"], task["status"], task["title"], task["owner"]) == (
+        "tk-octo:feat/a",
+        "completed",
+        "로그인 버그",
+        OWNER,
+    )
+    assert changes(sandbox)[-1] == CLOSE_TAB_CALL
+    assert [
+        "herdr-app",
+        "do",
+        "tab.close",
+        "--id",
+        "tb1",
+        "--confirmed",
+        "true",
+    ] not in (sandbox.calls())
+
+
+def test_e2e_completed_branch_is_marked_and_cannot_be_started_again(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    the_agent_tab_is_listed(sandbox, tmp_path, root)
+    tk_octo(sandbox, "/complete-task\n1\n\n")
+    calls = len(changes(sandbox))
+
+    again = tk_octo(sandbox, "/start-task 다시\n1\n1\n")
+
+    assert_ended_cleanly(again)
+    assert "feat/a (task completed)" in again.stdout
+    assert "feat/a has a completed task: start new work on a new branch." in (
+        again.stdout
+    )
+    assert len(changes(sandbox)) == calls
+
+
+@pytest.mark.parametrize("refusal", ["n\n", ""], ids=["n", "end-of-input"])
+def test_e2e_refusing_to_complete_changes_nothing(
+    sandbox: "Sandbox", tmp_path: Path, refusal: str
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    the_agent_tab_is_listed(sandbox, tmp_path, root)
+    calls = len(changes(sandbox))
+
+    done = tk_octo(sandbox, "/complete-task\n1\n" + refusal)
+
+    assert_ended_cleanly(done)
+    assert last_line(done).removeprefix("Complete? [Y/n] ") == "Cancelled."
+    assert [task["status"] for task in recorded(sandbox.database)] == ["started"]
+    assert len(changes(sandbox)) == calls
+
+
+def test_e2e_complete_task_without_a_task_creates_no_database(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+
+    done = tk_octo(sandbox, "/complete-task\n")
+
+    assert_ended_cleanly(done)
+    assert done.stdout == "> No task is started.\n> \n"
+    assert changes(sandbox) == []
+    assert not sandbox.database.exists()
+
+
+def test_e2e_only_the_owner_completes_a_task(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    the_agent_tab_is_listed(sandbox, tmp_path, root)
+    git("-C", root / "_base" / "tk-octo", "config", "user.email", "lee@example.com")
+    calls = len(changes(sandbox))
+
+    done = tk_octo(sandbox, "/complete-task\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert (
+        f"Task tk-octo:feat/a is owned by {OWNER}, not lee@example.com: "
+        "only its owner completes it."
+    ) in done.stdout
+    assert "Complete? [Y/n] " not in done.stdout
+    assert [task["status"] for task in recorded(sandbox.database)] == ["started"]
+    assert len(changes(sandbox)) == calls
+
+
+def test_e2e_database_of_another_ontology_is_a_reason_for_completing(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+    make_database_of_another_ontology(sandbox.database)
+    before = (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns)
+
+    done = tk_octo(sandbox, "/complete-task\n")
+
+    assert_ended_cleanly(done)
+    assert done.stdout == (
+        f"> The database {sandbox.database} was made by another version of "
+        "tk-octo: delete it or set TK_OCTO_DB to start a new one.\n> \n"
+    )
+    assert changes(sandbox) == []
+    assert (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns) == (
+        before
+    )
+
+
 def test_e2e_space_outside_every_project_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -1716,7 +2174,7 @@ def test_e2e_space_outside_every_project_is_a_reason(
     done = tk_octo(sandbox, "/start-task 로그인 버그\n2\n")
 
     assert_ended_cleanly(done)
-    assert "notes (not a workbranch project)" in done.stdout
+    assert "2) [-] notes" in done.stdout
     assert "notes is not a workbranch project" in last_line(done)
     assert changes(sandbox) == []
     assert sandbox.created() == []
@@ -1744,12 +2202,20 @@ def test_e2e_database_of_another_ontology_stops_before_the_branches(
     agent_starts(sandbox)
     make_database_of_another_ontology(sandbox.database)
 
+    before = (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns)
+
     done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
 
     assert_ended_cleanly(done)
-    assert str(sandbox.database) in done.stdout
-    assert "feat/a" not in done.stdout
+    assert (
+        f"The database {sandbox.database} was made by another version of tk-octo: "
+        "delete it or set TK_OCTO_DB to start a new one.\n"
+    ) in done.stdout
+    assert "Branches of" not in done.stdout
     assert changes(sandbox) == []
+    assert (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns) == (
+        before
+    )
 
 
 def test_e2e_blocked_agent_gets_enter_on_ack_and_then_the_summary(
@@ -2273,7 +2739,7 @@ def test_flow_ctrl_c_before_the_task_is_recorded_closes_the_tab(
 
 def test_flow_new_branch_name_that_has_a_task_is_asked_again() -> None:
     """A task can outlive its folder and its branch."""
-    world = World(tasks_started={"feat/login"})
+    world = World(tasks={"feat/login": "started"})
 
     console = world.flow("fix it", "1", "3", "", "login", "login2", "1", "")
 
@@ -2314,7 +2780,7 @@ def test_tasks_database_behind_a_folder_that_cannot_be_entered_is_a_reason(
     monkeypatch.setenv("TK_OCTO_DB", str(locked / "octo.db"))
     try:
         with pytest.raises(Failed) as failed:
-            TaskDatabase().started("tk-octo")
+            TaskDatabase().tasks_of("tk-octo")
     finally:
         locked.chmod(0o700)
 
@@ -2411,3 +2877,220 @@ def test_git_new_branch_name_in_another_repository_is_a_problem(
     assert Git().branch_problem(project, "feat/login") == (
         "feat/login already exists in git: choose another name."
     )
+
+
+# The /complete-task flow, on the same stand-ins.
+
+TASK_A = TaskRecord("tk-octo", "feat/a", "claude", "fix the login bug", OWNER)
+TASK_C = TaskRecord("tk-octo", "feat/c", "codex", "gone", OWNER)
+AGENT_TAB = FoundTab("tb1", "feat/a", "octo", working=False, own=False)
+COMPLETE = ("complete", "tk-octo:feat/a", OWNER)
+COMPLETE_SUMMARY = "\n".join(
+    [
+        "Action: complete_task",
+        "Object: Task tk-octo:feat/a",
+        "Request: fix the login bug",
+        "Agent: claude",
+        f"Folder: {ROOT / 'feat-a'}",
+        "Tabs: feat/a in octo",
+    ]
+)
+
+
+def test_complete_flow_records_the_task_then_closes_its_tab() -> None:
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB])
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE, ("close_tab", "tb1")]
+    assert console.shown[-1] == "Completed Task tk-octo:feat/a."
+    assert console.answers == []
+
+
+def test_complete_flow_lists_the_started_tasks_and_shows_the_summary() -> None:
+    world = World(open_records=[TASK_A, TASK_C], tabs=[AGENT_TAB])
+
+    console = world.completing("1", "")
+
+    assert console.shown[:4] == [
+        "Started tasks:\n  1) tk-octo:feat/a — fix the login bug\n"
+        "  2) tk-octo:feat/c — gone",
+        "Choose [1-2]: ",
+        COMPLETE_SUMMARY,
+        "Complete? [Y/n] ",
+    ]
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param(("1", "n"), id="refused"),
+        pytest.param(("1",), id="input-ends-at-the-confirmation"),
+        pytest.param((), id="input-ends-at-the-tasks"),
+    ],
+)
+def test_complete_flow_that_is_cancelled_changes_nothing(
+    answers: tuple[str, ...],
+) -> None:
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB])
+
+    console = world.completing(*answers)
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+def test_complete_flow_without_a_started_task_is_a_reason() -> None:
+    world = World()
+
+    console = world.completing("1", "")
+
+    assert console.shown == ["No task is started."]
+    assert world.calls == []
+
+
+@pytest.mark.parametrize(
+    ("world", "reason"),
+    [
+        (World(no_herdr="herdr is missing"), "herdr is missing"),
+        (World(no_workbranch="workbranch is missing"), "workbranch is missing"),
+        (
+            World(open_records=[TASK_A], failing={"open_tasks"}),
+            "The database cannot be used: it follows another ontology",
+        ),
+        (
+            World(open_records=[TaskRecord("notes", "feat/a", "claude", "x", OWNER)]),
+            "workbranch has no project named notes: complete its task where "
+            "workbranch lists it.",
+        ),
+        (
+            World(open_records=[TASK_A], email_set=None),
+            f"git has no user.email in {ROOT / '_base' / 'tk-octo'}: "
+            "set it to complete the task.",
+        ),
+        (
+            World(open_records=[TASK_A], email_set="lee@example.com"),
+            f"Task tk-octo:feat/a is owned by {OWNER}, not lee@example.com: "
+            "only its owner completes it.",
+        ),
+        (
+            World(open_records=[TASK_A], failing={"tabs_in"}),
+            "hc: the terminals cannot be read",
+        ),
+    ],
+)
+def test_complete_flow_stops_before_the_confirmation_with_a_reason(
+    world: World, reason: str
+) -> None:
+    console = world.completing("1", "")
+
+    assert console.shown[-1] == reason
+    assert "Complete? [Y/n] " not in console.shown
+    assert world.calls == []
+
+
+def test_complete_flow_marks_a_tab_whose_agent_is_working() -> None:
+    world = World(open_records=[TASK_A], tabs=[replace(AGENT_TAB, working=True)])
+
+    console = world.completing("1", "")
+
+    assert "Tabs: feat/a in octo (working)" in console.shown[2].splitlines()
+    assert world.calls == [COMPLETE, ("close_tab", "tb1")]
+
+
+def test_complete_flow_without_a_tab_still_completes_the_task() -> None:
+    world = World(open_records=[TASK_A])
+
+    console = world.completing("1", "")
+
+    assert "Tabs: none" in console.shown[2].splitlines()
+    assert world.calls == [COMPLETE]
+    assert console.shown[-1] == "Completed Task tk-octo:feat/a."
+
+
+def test_complete_flow_of_a_branch_without_a_folder_closes_no_tab() -> None:
+    world = World(open_records=[TASK_C], tabs=[AGENT_TAB])
+
+    console = world.completing("1", "")
+
+    assert console.shown[2].splitlines()[-2:] == ["Folder: none", "Tabs: none"]
+    assert world.calls == [("complete", "tk-octo:feat/c", OWNER)]
+
+
+def test_complete_flow_closes_no_tab_when_the_task_is_not_completed() -> None:
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB], failing={"complete"})
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE]
+    assert console.shown[-1] == "The task was not completed: complete failed"
+
+
+def test_complete_flow_reports_a_tab_that_stays_open_and_closes_the_rest() -> None:
+    world = World(
+        open_records=[TASK_A],
+        tabs=[AGENT_TAB, FoundTab("tb2", "shell", "octo", working=False, own=False)],
+        failing={"close_tab"},
+    )
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE, ("close_tab", "tb1"), ("close_tab", "tb2")]
+    assert console.shown[-3:] == [
+        "feat/a in octo is still open: close_tab failed",
+        "shell in octo is still open: close_tab failed",
+        "Completed Task tk-octo:feat/a.",
+    ]
+
+
+def test_complete_flow_leaves_the_tab_tk_octo_runs_in() -> None:
+    own = FoundTab("tb3", "octo", "octo", working=False, own=True)
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB, own])
+
+    console = world.completing("1", "")
+
+    assert "Tabs: feat/a in octo, octo in octo (tk-octo, stays open)" in (
+        console.shown[2].splitlines()
+    )
+    assert world.calls == [COMPLETE, ("close_tab", "tb1")]
+    assert console.shown[-2:] == [
+        "tk-octo runs in octo in octo: close it yourself when you are done.",
+        "Completed Task tk-octo:feat/a.",
+    ]
+
+
+def test_complete_flow_leaves_a_tab_that_left_the_task_folder_open() -> None:
+    shell = FoundTab("tb2", "shell", "octo", working=False, own=False)
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB, shell], tabs_later=[shell])
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE, ("close_tab", "tb2")]
+    assert world.tabs_read == 2
+    assert console.shown[-2:] == [
+        "feat/a in octo is still open: it no longer works only in the task folder.",
+        "Completed Task tk-octo:feat/a.",
+    ]
+
+
+def test_complete_flow_closes_no_tab_when_the_tabs_cannot_be_read_again() -> None:
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB], failing={"tabs_in_again"})
+
+    console = world.completing("1", "")
+
+    assert world.calls == [COMPLETE]
+    assert console.shown[-2:] == [
+        "No tab was closed: hc: the terminals cannot be read",
+        "Completed Task tk-octo:feat/a.",
+    ]
+
+
+def test_complete_flow_does_not_look_again_without_a_tab_to_close() -> None:
+    own = FoundTab("tb3", "octo", "octo", working=False, own=True)
+    world = World(open_records=[TASK_A], tabs=[own], failing={"tabs_in_again"})
+
+    console = world.completing("1", "")
+
+    assert world.tabs_read == 1
+    assert world.calls == [COMPLETE]
+    assert console.shown[-1] == "Completed Task tk-octo:feat/a."

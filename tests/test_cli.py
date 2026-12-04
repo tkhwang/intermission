@@ -66,7 +66,7 @@ def assert_is_a_hint(printed: str, quoted: str) -> None:
     assert printed.endswith("\n")
     assert printed.count("\n") == 1
     assert f'"{quoted}"' in printed
-    assert "/start-task" in printed
+    assert "Commands: /start-task, /complete-task." in printed
     assert "Ctrl+D" in printed
     assert "Ctrl+C" in printed
 
@@ -134,6 +134,7 @@ def test_help_names_the_command_and_the_exit_keys() -> None:
     result = run("--help")
 
     assert "/start-task" in result.stdout
+    assert "/complete-task" in result.stdout
     assert "Ctrl+D" in result.stdout
     assert "Ctrl+Z" in result.stdout
     assert "Ctrl+C" in result.stdout
@@ -147,6 +148,14 @@ def test_help_says_what_start_task_does_on_one_line() -> None:
     [line] = [line for line in result.stdout.splitlines() if "/start-task" in line]
     assert "agent" in line
     assert "branch" in line
+
+
+def test_help_says_what_complete_task_does_on_one_line() -> None:
+    result = run("--help")
+
+    [line] = [line for line in result.stdout.splitlines() if "/complete-task" in line]
+    assert "task" in line
+    assert "tab" in line
 
 
 @pytest.mark.parametrize(
@@ -220,13 +229,14 @@ def test_last_line_without_a_newline_is_answered() -> None:
         ),
     ],
 )
-def test_start_task_says_why_it_cannot_start_and_changes_nothing(
-    sandbox: "Sandbox", installed: list[str], in_herdr: bool, reason: str
+@pytest.mark.parametrize("command", ["/start-task fix the login bug", "/complete-task"])
+def test_command_says_why_it_cannot_run_and_changes_nothing(
+    sandbox: "Sandbox", installed: list[str], in_herdr: bool, reason: str, command: str
 ) -> None:
     sandbox.install(*installed)
     env = sandbox.env | ({"HC_TERMINAL_ID": "t1"} if in_herdr else {})
 
-    result = run(stdin="/start-task fix the login bug\nhello\n", env=env)
+    result = run(stdin=f"{command}\nhello\n", env=env)
 
     stopped, hint, end = answers(result.stdout)
     assert reason in stopped

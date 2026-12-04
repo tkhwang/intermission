@@ -4,7 +4,7 @@
 # for what its name means, so keep one meaning per name and write it here.
 
 name: octo
-version: 0.2.0
+version: 0.3.0
 
 roles:
   owner:
@@ -47,10 +47,12 @@ object_types:
         description: What the task is about.
       status:
         type: string
-        enum: [open]
-        default: open
+        enum: [started, completed]
+        default: started
         label: Status
-        description: Where the task stands. A started task is open.
+        description: >-
+          Where the task stands: started when start_task registers it, and
+          completed when complete_task ends it.
       owner:
         type: string
         required: true
@@ -89,3 +91,28 @@ action_types:
           agent: params.agent
           title: params.title
           owner: actor.id
+
+  complete_task:
+    label: Complete a task
+    description: >-
+      Mark a started task as completed. Only the owner of the task completes
+      it, and a completed task stays completed.
+    allowed_roles: [owner]
+    parameters:
+      task:
+        type: object_ref
+        object_type: Task
+        description: The task to complete, by its project and branch.
+    rules:
+      - id: task_is_started
+        when: params.task.status != 'started'
+        then: deny
+        message: The task is not started.
+      - id: owner_completes
+        when: params.task.owner != actor.id
+        then: deny
+        message: Only the owner of the task completes it.
+    effects:
+      - update: params.task
+        set:
+          status: "'completed'"

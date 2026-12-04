@@ -6,7 +6,7 @@ This is the only module that knows how git is called.
 from pathlib import Path
 
 from tk_octo.work._process import CommandFailed, run
-from tk_octo.work.start_task import Project
+from tk_octo.work.flow import Project
 
 
 class Git:

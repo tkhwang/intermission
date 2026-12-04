@@ -6,17 +6,21 @@ import importlib
 from collections.abc import Callable, Sequence
 
 from tk_octo import __version__
-from tk_octo.work import Cancelled, Console, run_start_task
+from tk_octo.work import Cancelled, Console, run_complete_task, run_start_task
 
 PROMPT = "> "
 # A command is named after the action it runs: start_task is /start-task.
-COMMANDS: dict[str, Callable[[str, Console], None]] = {"/start-task": run_start_task}
+COMMANDS: dict[str, Callable[[str, Console], None]] = {
+    "/start-task": run_start_task,
+    "/complete-task": run_complete_task,
+}
 EXIT_KEYS = "Press Ctrl+D (on Windows, Ctrl+Z then Enter) or Ctrl+C to exit."
 USAGE = f"Commands: {', '.join(COMMANDS)}. {EXIT_KEYS}"
 HELP = f"""\
 Open the message window, one message a line.
 
   /start-task [what to do]  Start a coding agent on a branch, in a Herdr space.
+  /complete-task            Complete a started task and close the tabs of its agent.
 
 {EXIT_KEYS}"""
 

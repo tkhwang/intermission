@@ -10,11 +10,12 @@ import math
 import os
 import shutil
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from tk_octo.work._process import TIMEOUT, CommandFailed, reading, run, run_json
-from tk_octo.work.start_task import Agent, Space, Tab
+from tk_octo.work.flow import Agent, FoundTab, Space, Tab
 
 # The command line that starts each kind of coding agent. hc runs codex only
 # without its daemon, or codex's own commands run outside hc.
@@ -79,10 +80,18 @@ def _settle(terminal: str) -> Agent:
     return Agent(terminal, blocked=status == "blocked")
 
 
-def _folder_of(terminal: str) -> Path | None:
-    """Return the folder ``terminal`` works in now, or None for one that is gone.
+@dataclass(frozen=True)
+class _Terminal:
+    """Where a terminal works now, and the state of the agent in it, if any."""
 
-    That is the folder of its program in the foreground, else the folder it
+    folder: Path | None
+    status: str | None
+
+
+def _look(terminal: str) -> _Terminal | None:
+    """Return how ``terminal`` is now, or None for one that is gone.
+
+    Its folder is that of its program in the foreground, else the folder it
     was started in.
     """
     try:
@@ -93,7 +102,22 @@ def _folder_of(terminal: str) -> Path | None:
         raise
     with reading("hc"):
         folder = (shown.get("foreground") or {}).get("cwd") or shown.get("cwd")
-    return Path(folder) if folder else None
+        status = (shown.get("status") or {}).get("state")
+    return _Terminal(Path(folder) if folder else None, status)
+
+
+def _works_in(terminal: _Terminal, inside: Path) -> bool:
+    """Tell whether ``terminal`` works in the folder ``inside`` or below it."""
+    return terminal.folder is not None and terminal.folder.resolve().is_relative_to(
+        inside
+    )
+
+
+def _local_spaces() -> list[Any]:
+    """Return the spaces of this machine, as ``herdr-app ls`` describes them."""
+    window = _app("ls")
+    with reading("herdr-app"):
+        return [space for space in window["spaces"] if space.get("machine") is None]
 
 
 class Herdr:
@@ -106,14 +130,11 @@ class Herdr:
         """
         if shutil.which("herdr-app") is None or shutil.which("hc") is None:
             return (
-                "Herdr is not installed: /start-task needs the herdr-app and hc "
+                "Herdr is not installed: tk-octo needs the herdr-app and hc "
                 "commands of Herdr.app."
             )
         if not os.environ.get("HC_TERMINAL_ID"):
-            return (
-                "Not in a Herdr terminal: run tk-octo in a terminal of Herdr.app "
-                "to use /start-task."
-            )
+            return "Not in a Herdr terminal: run tk-octo in a terminal of Herdr.app."
         return None
 
     def spaces(self) -> list[Space]:
@@ -132,9 +153,9 @@ class Herdr:
                 if space.get("machine") is None:
                     for tab in space["tabs"]:
                         for terminal in tab["terminals"]:
-                            folder = _folder_of(terminal["terminal"])
-                            if folder is not None:
-                                folders.append(folder)
+                            looked = _look(terminal["terminal"])
+                            if looked is not None and looked.folder is not None:
+                                folders.append(looked.folder)
                     if space.get("folder"):
                         folders.append(Path(space["folder"]))
                 found.append(
@@ -164,9 +185,36 @@ class Herdr:
         with reading("herdr-app"):
             return Tab(opened["tab"], opened["terminal"])
 
-    def close_tab(self, tab: Tab) -> None:
-        """Close a tab that ``open_tab`` opened, and end its agent."""
-        _app("do", "tab.close", "--id", tab.id, "--confirmed", "true")
+    def close_tab(self, tab_id: str) -> None:
+        """Close the tab ``tab_id``, and end what runs in it."""
+        _app("do", "tab.close", "--id", tab_id, "--confirmed", "true")
+
+    def tabs_in(self, folder: Path) -> list[FoundTab]:
+        """Return the tabs whose terminals all work in ``folder`` or below it.
+
+        Terminals that are gone do not count, and a tab with no terminal left
+        is not returned. Spaces on another machine have folders of that
+        machine, so none of their tabs is returned.
+        """
+        inside = folder.resolve()
+        own = os.environ.get("HC_TERMINAL_ID")
+        found = []
+        for space in _local_spaces():
+            with reading("herdr-app"):
+                for tab in space["tabs"]:
+                    terminals = [terminal["terminal"] for terminal in tab["terminals"]]
+                    looked = [how for how in map(_look, terminals) if how is not None]
+                    if looked and all(_works_in(how, inside) for how in looked):
+                        found.append(
+                            FoundTab(
+                                tab["id"],
+                                tab["name"],
+                                space["name"],
+                                working=any(how.status == "working" for how in looked),
+                                own=own in terminals,
+                            )
+                        )
+        return found
 
     def start_agent(self, tab: Tab) -> Agent:
         """Wait until the agent of ``tab`` has started, and return it.
