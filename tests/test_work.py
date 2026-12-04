@@ -2402,6 +2402,8 @@ def test_git_new_branch_name_in_another_repository_is_a_problem(
     api = project_with_a_commit(root).base
     web = root / "_base" / "web"
     git("init", "--quiet", web)
+    for setting in (("user.email", OWNER), ("user.name", "owner")):
+        git("-C", web, "config", *setting)
     git("-C", web, "commit", "--quiet", "--allow-empty", "-m", "init")
     git("-C", web, "branch", "feat/login")
     project = Project("shop", root, api, (), ("main", "main"), repo_bases=(api, web))
