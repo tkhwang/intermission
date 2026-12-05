@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 
 from tk_octo.work.flow.chooser import Chooser
 from tk_octo.work.flow.console import Console
+from tk_octo.work.flow.teller import Teller, Tone, prefixed
 from tk_octo.work.flow.telling import bad
 
 
@@ -20,12 +21,15 @@ def choose(
     """Ask for one of ``options`` and return the index of the chosen one.
 
     A console that is a ``Chooser`` asks in its own way. Any other console shows
-    the options with numbers, and asks again after an answer that is not one of
+    ``title``, marked ``[*]`` when the console marks messages, and the options
+    with numbers, and asks again after an answer that is not one of
     the numbers. Either way, a choice for which ``refuse`` gives a reason is
     asked again after the reason is shown.
     """
     if isinstance(console, Chooser):
         return console.choose(title, options, refuse)
+    if isinstance(console, Teller):
+        title = prefixed(Tone.INFO, title)
     numbered = [f"  {number}) {option}" for number, option in enumerate(options, 1)]
     console.show("\n".join([title, *numbered]))
     last = len(options)

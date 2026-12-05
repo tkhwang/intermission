@@ -676,31 +676,39 @@ def test_tasks_database_that_cannot_be_created_is_a_reason(
 def test_herdr_lists_the_spaces_with_their_folders(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    """Where the terminals are now comes first, then the space's own folder."""
+    """The folders are where the terminals are now.
+
+    The folder a space was made with is given only when no terminal tells its
+    own: Herdr takes it from the space in focus, so it can be another project.
+    """
     octo, notes, stale = tmp_path / "octo", tmp_path / "notes", tmp_path / "stale"
+    made = tmp_path / "made"
     sandbox.install("herdr-app", "hc")
     app_lists(
         sandbox,
         app_space("sp1", "octo", stale, ("tb1", ["t1", "t2"]), ("tb2", ["t3"])),
         app_space("sp2", "notes", None, ("tb3", ["t4", "t6"])),
         app_space("sp3", "remote", Path("/srv/api"), ("tb4", ["t5"]), machine="vps"),
+        app_space("sp4", "gone", made, ("tb5", ["t7"])),
     )
     hc_shows(sandbox, "t1", tmp_path, now=octo / "feat-a")
     hc_shows(sandbox, "t2", octo)
     hc_shows(sandbox, "t3", octo / "feat-a")
     hc_shows(sandbox, "t4", notes)
     hc_fails(sandbox, "get", "t6", kind="not_found", message="no terminal", exit=3)
+    hc_fails(sandbox, "get", "t7", kind="not_found", message="no terminal", exit=3)
 
     spaces = Herdr().spaces()
 
     assert spaces == [
-        Space("sp1", "octo", (octo / "feat-a", octo, stale)),
+        Space("sp1", "octo", (octo / "feat-a", octo)),
         Space("sp2", "notes", (notes,)),
         Space("sp3", "remote", ()),
+        Space("sp4", "gone", (made,)),
     ]
     assert sandbox.calls() == [
         ["herdr-app", "ls"],
-        *[["hc", "get", t, "--json"] for t in ("t1", "t2", "t3", "t4", "t6")],
+        *[["hc", "get", t, "--json"] for t in ("t1", "t2", "t3", "t4", "t6", "t7")],
     ]
 
 
@@ -2773,7 +2781,7 @@ def test_e2e_space_outside_every_project_is_asked_again(
     done = tk_octo(sandbox, "/start-task 로그인 버그\n2\n")
 
     assert_ended_cleanly(done)
-    assert "Spaces:\n  1) [tk-octo] octo\n  2) [-] notes\n" in done.stdout
+    assert "> [*] Spaces:\n  1) [tk-octo] octo\n  2) [-] notes\n" in done.stdout
     assert (
         "Choose [1-2]: [-] notes is not a workbranch project: "
         "choose a space that works in a folder of one.\n"

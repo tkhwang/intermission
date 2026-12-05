@@ -100,7 +100,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 ## space 와 project 짝짓기
 
-- space 의 폴더는 그 space 의 terminal 마다 지금 일하는 폴더 (`hc get` 의 foreground 폴더, 없으면 시작 폴더) 를 먼저, space 를 만들 때의 폴더를 마지막에 둔다. Herdr.app 은 space 의 폴더를 terminal 이 옮겨 가도 바꾸지 않는다.
+- space 의 폴더는 그 space 의 terminal 마다 지금 일하는 폴더 (`hc get` 의 foreground 폴더, 없으면 시작 폴더) 다. space 를 만들 때의 폴더는 폴더를 알려 주는 terminal 이 하나도 없을 때만 쓴다. Herdr.app 은 그 폴더를 만들 때 focus 된 space 에서 가져오고 terminal 이 옮겨 가도 바꾸지 않아, 다른 project 를 가리킬 수 있다. 그래서 terminal 이 모두 project 밖에서 일하는 space 는 그 폴더가 project 안이어도 `[-]` 다.
 - 다른 machine 의 space 는 폴더가 없어 project 와 짝지어지지 않는다. 사라진 terminal 은 건너뛴다.
 - 폴더 가운데 처음으로 어떤 project 안에 있는 폴더가 그 space 의 project 를 정한다. 두 project 가 겹치면 안쪽 project 다.
 - workbranch 의 목록은 `workbranch list --global --json` 이고 `schemaVersion` 2 만 읽는다. 다른 버전은 이유가 된다.

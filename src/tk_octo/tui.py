@@ -62,6 +62,8 @@ STYLE = Style.from_dict(
         "command.summary": "#888888",
         "command.chosen": "bold reverse",
         "command.chosen.summary": "bold",
+        # The mark before the title of a choice, coloured as TONE_COLOURS does.
+        "mark.info": "bold ansicyan",
     }
 )
 # What a command prints goes to the terminal with print(), above the box, so the
@@ -231,7 +233,7 @@ class Screen:
         with create_app_session(input=self.input, output=self.output):
             try:
                 return ChoiceInput(
-                    message=[("", title), ("class:help", "  Esc to cancel")],
+                    message=choice_title(title),
                     options=options,
                     default=marked,
                     symbol="❯",
@@ -241,6 +243,19 @@ class Screen:
                 ).prompt()
             except (EOFError, KeyboardInterrupt):
                 raise Cancelled from None
+
+
+def choice_title(title: str) -> StyleAndTextTuples:
+    """The line above the options of a choice: ``[*] title  Esc to cancel``.
+
+    The title is information, so it takes the mark of ``Tone.INFO``, coloured
+    as a message's mark is.
+    """
+    return [
+        ("class:mark.info", Tone.INFO.prefix),
+        ("", f" {title}"),
+        ("class:help", "  Esc to cancel"),
+    ]
 
 
 def coloured(tone: Tone, marked: str) -> str:
