@@ -20,7 +20,9 @@ REAL_PATH = os.environ.get("PATH", os.defpath)
 # how it was called, then gives
 # the reply the test prepared for a call that starts with those arguments. When
 # several replies were prepared for the same start, each call takes the next one
-# and the last one stays.
+# and the last one stays. A reply may also write files whose paths the call
+# gives, each after the option the reply names, and keep a copy of files it
+# was given.
 FAKE_COMMAND = """\
 import json
 import os
@@ -57,6 +59,13 @@ series = [one for one in replies if one["start"] == start]
 turn = len([one for one in read("calls.jsonl") if starts_with(one, start)])
 reply = series[min(turn, len(series)) - 1]
 time.sleep(reply["sleep"])
+for option in reply.get("keep", []):
+    kept = Path(call[call.index(option) + 1]).read_text(encoding="utf-8")
+    with (command.parent / "kept.jsonl").open("a", encoding="utf-8") as keeping:
+        keeping.write(json.dumps(kept) + "\\n")
+for option, text in reply.get("write", {}).items():
+    if option in call:
+        Path(call[call.index(option) + 1]).write_text(text, encoding="utf-8")
 sys.stdout.write(reply["stdout"])
 sys.stderr.write(reply["stderr"])
 sys.exit(reply["exit"])
@@ -141,11 +150,15 @@ class Sandbox:
         stderr: str = "",
         exit: int = 0,
         sleep: float = 0,
+        write: dict[str, str] | None = None,
+        keep: list[str] | None = None,
     ) -> None:
         """Prepare what a fake command does when a call starts with ``start``.
 
         ``start`` is the name of the command, then its first arguments. Replies
-        prepared for the same start are given one after another.
+        prepared for the same start are given one after another. ``write`` maps
+        an option to the text written to the file named after it in the call,
+        and ``keep`` names options whose files are kept for ``kept``.
         """
         reply = {
             "start": list(start),
@@ -153,6 +166,8 @@ class Sandbox:
             "stderr": stderr,
             "exit": exit,
             "sleep": sleep,
+            "write": write or {},
+            "keep": keep or [],
         }
         with (self.commands / "replies.jsonl").open("a", encoding="utf-8") as replies:
             replies.write(json.dumps(reply) + "\n")
@@ -160,6 +175,14 @@ class Sandbox:
     def calls(self) -> list[list[str]]:
         """Return each call the fake commands got: its name, then its arguments."""
         log = self.commands / "calls.jsonl"
+        if not log.exists():
+            return []
+        lines = log.read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    def kept(self) -> list[str]:
+        """Return the text of each file a fake command kept, in order."""
+        log = self.commands / "kept.jsonl"
         if not log.exists():
             return []
         lines = log.read_text(encoding="utf-8").splitlines()

@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -30,6 +30,9 @@ from tk_octo.ontology import Actor, Engine, open_engine
 from tk_octo.tui import Screen
 from tk_octo.work import Cancelled, complete_task, run_start_task, start_task
 from tk_octo.work._process import CommandFailed, run
+from tk_octo.work.advisor_set import AdvisorSet
+from tk_octo.work.claude import Claude
+from tk_octo.work.codex import Codex
 from tk_octo.work.flow import (
     Agent,
     Branch,
@@ -37,6 +40,7 @@ from tk_octo.work.flow import (
     FoundTab,
     Project,
     Space,
+    Suggestion,
     Tab,
     TaskRecord,
 )
@@ -509,6 +513,32 @@ def test_open_tasks_are_the_started_ones_in_the_order_of_their_keys(
         TaskRecord("tk-octo", "fix/b", "codex", "second", OWNER),
     ]
     assert tasks.open_tasks()[0].key == "tk-octo:feat/a"
+
+
+def test_records_of_a_project_are_its_tasks_with_their_status(
+    sandbox: "Sandbox",
+) -> None:
+    tasks = TaskDatabase()
+    tasks.start("tk-octo", "fix/b", "codex", "second", OWNER)
+    tasks.start("tk-octo", "feat/a", "claude", "first", OWNER)
+    tasks.start("other", "feat/c", "grok", "elsewhere", OWNER)
+    engine = open_engine(sandbox.database)
+    with closing(engine.store):
+        engine.execute(
+            "complete_task", {"task": "tk-octo:feat/a"}, Actor(OWNER, "owner")
+        )
+
+    assert tasks.records_of("tk-octo") == [
+        TaskRecord("tk-octo", "feat/a", "claude", "first", OWNER, "completed"),
+        TaskRecord("tk-octo", "fix/b", "codex", "second", OWNER, "started"),
+    ]
+
+
+def test_records_of_a_database_that_does_not_exist_yet_are_none(
+    sandbox: "Sandbox",
+) -> None:
+    assert TaskDatabase().records_of("tk-octo") == []
+    assert sandbox.created() == []
 
 
 def test_open_tasks_of_a_database_that_does_not_exist_yet_are_none(
@@ -1189,6 +1219,45 @@ def project_with_a_commit(root: Path) -> Project:
     return project
 
 
+def test_git_recent_commits_are_the_newest_subjects_first(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_commit(tmp_path / "tk-octo")
+    for subject in ("second", "third", "fourth"):
+        git("-C", project.base, "commit", "--quiet", "--allow-empty", "-m", subject)
+
+    commits = Git().recent_commits(project.base, 3)
+
+    assert [commit.split(" ", 1)[1] for commit in commits] == [
+        "fourth",
+        "third",
+        "second",
+    ]
+    assert all(len(commit.split(" ", 1)[0]) >= 7 for commit in commits)
+
+
+def test_git_recent_commits_of_a_repository_without_commits_are_none(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.link("git")
+    project = project_with_a_repo(tmp_path / "tk-octo")
+
+    assert Git().recent_commits(project.base, 20) == []
+
+
+def test_git_recent_commits_of_a_folder_that_is_gone_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    sandbox.link("git")
+
+    with pytest.raises(Failed) as failed:
+        Git().recent_commits(tmp_path / "gone", 20)
+
+    assert str(failed.value).startswith("git")
+    assert "\n" not in str(failed.value)
+
+
 def test_git_new_branch_name_that_is_free_has_no_problem(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -1229,6 +1298,409 @@ def test_git_new_branch_name_a_branch_has_is_a_problem(
 # The flow, run on stand-ins that keep what they were asked to do.
 
 ROOT = Path("/work/tk-octo")
+
+
+def suggesting_project(root: Path, *others: str) -> Project:
+    """Create the base worktrees of a project with these other repositories."""
+    bases = [root / "_base" / "tk-octo", *(root / "_base" / other for other in others)]
+    for base in bases:
+        base.mkdir(parents=True)
+    return Project("tk-octo", root, bases[0], (), ("main",), repo_bases=tuple(bases))
+
+
+def claude_answers(sandbox: "Sandbox", structured: object, sleep: float = 0) -> None:
+    """Prepare the fake claude to answer with ``structured`` as its result."""
+    answer: dict[str, object] = {"type": "result", "is_error": False, "result": "done"}
+    if structured is not None:
+        answer["structured_output"] = structured
+    sandbox.install("claude")
+    sandbox.reply("claude", stdout=json.dumps(answer), sleep=sleep)
+
+
+GOOD_SUGGESTION = {
+    "title": "Retry the login when the token expired",
+    "type": "fix",
+    "name": "login-retry",
+    "why": "The intent plans it and the last commits lead to it.",
+    "evidence": ["docs/intents/AUTH001.md", "src/login.py"],
+}
+
+
+def test_claude_suggests_reading_only_in_the_base_worktree(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+
+    found = Claude(TASK_TYPES).suggest(project, [], {})
+
+    assert found == [
+        Suggestion(
+            "Retry the login when the token expired",
+            "fix",
+            "login-retry",
+            "The intent plans it and the last commits lead to it.",
+            ("docs/intents/AUTH001.md", "src/login.py"),
+        )
+    ]
+    [call] = sandbox.calls()
+    assert call[:2] == ["claude", "-p"]
+    assert call[call.index("--output-format") + 1] == "json"
+    assert call[call.index("--tools") + 1] == "Read,Grep,Glob"
+    assert "--no-session-persistence" in call
+    assert "--add-dir" not in call
+    schema = json.loads(call[call.index("--json-schema") + 1])
+    assert schema["properties"]["suggestions"]["maxItems"] == 5
+    item = schema["properties"]["suggestions"]["items"]
+    assert sorted(item["required"]) == ["evidence", "name", "title", "type", "why"]
+    assert item["additionalProperties"] is False
+    assert sandbox.folders() == [project.base]
+
+
+def test_claude_may_read_the_other_repositories_of_the_project(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo", "web", "api")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+
+    Claude(TASK_TYPES).suggest(project, [], {})
+
+    [call] = sandbox.calls()
+    dirs = [call[i + 1] for i, arg in enumerate(call) if arg == "--add-dir"]
+    assert dirs == [str(project.bases[1]), str(project.bases[2])]
+
+
+def test_claude_is_told_the_tasks_and_commits_but_not_who_owns_them(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo", "web")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+    tasks = [
+        TaskRecord("tk-octo", "feat/a", "claude", "Add the export", OWNER, "completed"),
+        TaskRecord("tk-octo", "fix/b", "codex", "Fix the import", OWNER, "started"),
+    ]
+    commits = {project.bases[0]: ["abc1234 feat: add the export"]}
+
+    Claude(TASK_TYPES).suggest(project, tasks, commits)
+
+    told = sandbox.calls()[0][2]
+    assert "feat/a (completed): Add the export" in told
+    assert "fix/b (started): Fix the import" in told
+    assert "abc1234 feat: add the export" in told
+    assert str(project.bases[1]) in told
+    assert OWNER not in told
+
+
+def test_claude_suggestions_that_are_not_whole_are_left_out(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    broken = [
+        {**GOOD_SUGGESTION, "title": "   "},
+        {**GOOD_SUGGESTION, "type": "magic"},
+        {**GOOD_SUGGESTION, "name": "login/retry"},
+        {**GOOD_SUGGESTION, "evidence": "src/login.py"},
+        {key: value for key, value in GOOD_SUGGESTION.items() if key != "why"},
+        "Retry the login",
+    ]
+    second = {**GOOD_SUGGESTION, "name": "login-backoff"}
+    claude_answers(sandbox, {"suggestions": [*broken, second]})
+
+    found = Claude(TASK_TYPES).suggest(project, [], {})
+
+    assert [one.name for one in found] == ["login-backoff"]
+
+
+def test_claude_keeps_at_most_five_suggestions(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    many = [{**GOOD_SUGGESTION, "name": f"step-{n}"} for n in range(7)]
+    claude_answers(sandbox, {"suggestions": many})
+
+    found = Claude(TASK_TYPES).suggest(project, [], {})
+
+    assert [one.name for one in found] == [f"step-{n}" for n in range(5)]
+
+
+@pytest.mark.parametrize(
+    ("structured", "reason"),
+    [
+        (None, "claude: it gave no suggestions in the expected form"),
+        ({"ideas": []}, "claude: the answer is not what was expected"),
+        (
+            {"suggestions": [{**GOOD_SUGGESTION, "why": ""}]},
+            "claude: it suggested nothing that can be started",
+        ),
+    ],
+)
+def test_claude_answer_without_usable_suggestions_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path, structured: object, reason: str
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_answers(sandbox, structured)
+
+    with pytest.raises(Failed) as failed:
+        Claude(TASK_TYPES).suggest(project, [], {})
+
+    assert str(failed.value) == reason
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "exit", "reason"),
+    [
+        ("not json", "", 0, "claude: the answer is not JSON"),
+        ("[]", "", 0, "claude: the answer is not what was expected"),
+        (
+            json.dumps({"is_error": True, "result": "Not\nlogged in"}),
+            "",
+            0,
+            "claude: Not logged in",
+        ),
+        (
+            "",
+            "Error: usage limit reached\nmore",
+            1,
+            "claude: Error: usage limit reached",
+        ),
+    ],
+)
+def test_claude_that_fails_gives_one_line(
+    sandbox: "Sandbox",
+    tmp_path: Path,
+    stdout: str,
+    stderr: str,
+    exit: int,
+    reason: str,
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    sandbox.install("claude")
+    sandbox.reply("claude", stdout=stdout, stderr=stderr, exit=exit)
+
+    with pytest.raises(Failed) as failed:
+        Claude(TASK_TYPES).suggest(project, [], {})
+
+    assert str(failed.value) == reason
+
+
+def test_claude_that_does_not_answer_in_time_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]}, sleep=TIMEOUT)
+
+    with pytest.raises(Failed) as failed:
+        Claude(TASK_TYPES, timeout=0.5).suggest(project, [], {})
+
+    assert str(failed.value) == "claude: no answer within 0.5 seconds"
+
+
+def test_claude_that_ctrl_c_stops_is_cancelled(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]}, sleep=TIMEOUT)
+    main_thread = threading.main_thread().ident
+    assert main_thread is not None
+    ctrl_c = threading.Timer(0.3, signal.pthread_kill, (main_thread, signal.SIGINT))
+    started = time.monotonic()
+
+    ctrl_c.start()
+    try:
+        with pytest.raises(Cancelled):
+            Claude(TASK_TYPES).suggest(project, [], {})
+    finally:
+        ctrl_c.cancel()
+
+    assert time.monotonic() - started < TIMEOUT / 2
+
+
+def test_claude_is_unavailable_when_it_is_not_installed(sandbox: "Sandbox") -> None:
+    assert Claude(TASK_TYPES).unavailable() == (
+        "claude is not installed: suggesting work needs the claude command."
+    )
+    sandbox.install("claude")
+    assert Claude(TASK_TYPES).unavailable() is None
+
+
+def codex_answers(
+    sandbox: "Sandbox", last_message: str, exit: int = 0, sleep: float = 0
+) -> None:
+    """Prepare the fake codex to write ``last_message`` to its output file."""
+    sandbox.install("codex")
+    sandbox.reply("codex", "exec", write={"-o": last_message}, exit=exit, sleep=sleep)
+
+
+def files_of(call: list[str]) -> list[Path]:
+    """Return the schema and output files a codex call was given."""
+    return [Path(call[call.index(option) + 1]) for option in ("--output-schema", "-o")]
+
+
+def test_codex_suggests_reading_only_in_the_base_worktree(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo", "web")
+    codex_answers(sandbox, json.dumps({"suggestions": [GOOD_SUGGESTION]}))
+    tasks = [TaskRecord("tk-octo", "feat/a", "codex", "Add the export", OWNER)]
+
+    found = Codex(TASK_TYPES).suggest(project, tasks, {})
+
+    assert [one.name for one in found] == ["login-retry"]
+    [call] = sandbox.calls()
+    assert call[:2] == ["codex", "exec"]
+    assert call[call.index("--sandbox") + 1] == "read-only"
+    assert "--ephemeral" in call
+    assert call[call.index("-C") + 1] == str(project.base)
+    told = call[-1]
+    assert "feat/a (started): Add the export" in told
+    assert str(project.bases[1]) in told
+    assert OWNER not in told
+    assert sandbox.folders() == [project.base]
+
+
+def test_codex_is_given_the_schema_and_leaves_no_file_behind(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    sandbox.install("codex")
+    sandbox.reply(
+        "codex",
+        "exec",
+        write={"-o": json.dumps({"suggestions": [GOOD_SUGGESTION]})},
+        keep=["--output-schema"],
+    )
+
+    Codex(TASK_TYPES).suggest(project, [], {})
+
+    [schema_text] = sandbox.kept()
+    schema = json.loads(schema_text)
+    assert schema["properties"]["suggestions"]["maxItems"] == 5
+    item = schema["properties"]["suggestions"]["items"]
+    assert item["additionalProperties"] is False
+    assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
+
+
+@pytest.mark.parametrize(
+    ("last_message", "exit", "reason"),
+    [
+        ("", 0, "codex: the answer is not JSON"),
+        ("not json", 0, "codex: the answer is not JSON"),
+        ('{"ideas": []}', 0, "codex: the answer is not what was expected"),
+        (
+            json.dumps({"suggestions": [{**GOOD_SUGGESTION, "type": "magic"}]}),
+            0,
+            "codex: it suggested nothing that can be started",
+        ),
+    ],
+)
+def test_codex_answer_without_usable_suggestions_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path, last_message: str, exit: int, reason: str
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    codex_answers(sandbox, last_message, exit=exit)
+
+    with pytest.raises(Failed) as failed:
+        Codex(TASK_TYPES).suggest(project, [], {})
+
+    assert str(failed.value) == reason
+    assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
+
+
+def test_codex_that_fails_gives_its_first_line_and_leaves_no_file(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    sandbox.install("codex")
+    sandbox.reply("codex", "exec", stderr="Error: Not logged in\nmore", exit=1)
+
+    with pytest.raises(Failed) as failed:
+        Codex(TASK_TYPES).suggest(project, [], {})
+
+    assert str(failed.value) == "codex: Error: Not logged in"
+    assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
+
+
+def test_codex_that_does_not_answer_in_time_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    codex_answers(sandbox, "{}", sleep=TIMEOUT)
+
+    with pytest.raises(Failed) as failed:
+        Codex(TASK_TYPES, timeout=0.5).suggest(project, [], {})
+
+    assert str(failed.value) == "codex: no answer within 0.5 seconds"
+    assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
+
+
+def test_codex_that_ctrl_c_stops_is_cancelled_and_leaves_no_file(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    codex_answers(sandbox, "{}", sleep=TIMEOUT)
+    main_thread = threading.main_thread().ident
+    assert main_thread is not None
+    ctrl_c = threading.Timer(0.3, signal.pthread_kill, (main_thread, signal.SIGINT))
+
+    ctrl_c.start()
+    try:
+        with pytest.raises(Cancelled):
+            Codex(TASK_TYPES).suggest(project, [], {})
+    finally:
+        ctrl_c.cancel()
+
+    assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
+
+
+def test_codex_is_unavailable_when_it_is_not_installed(sandbox: "Sandbox") -> None:
+    assert Codex(TASK_TYPES).unavailable() == (
+        "codex is not installed: suggesting work needs the codex command."
+    )
+    sandbox.install("codex")
+    assert Codex(TASK_TYPES).unavailable() is None
+
+
+def test_advisor_set_suggests_with_the_agent_of_the_kind(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+    advisors = AdvisorSet({"claude": Claude(TASK_TYPES)})
+
+    assert advisors.unavailable("claude") is None
+    assert [one.name for one in advisors.suggest("claude", project, [], {})] == [
+        "login-retry"
+    ]
+
+
+def test_advisor_set_refuses_grok_and_never_calls_it(sandbox: "Sandbox") -> None:
+    sandbox.install("grok")
+    advisors = AdvisorSet({"claude": Claude(TASK_TYPES), "codex": Codex(TASK_TYPES)})
+
+    assert advisors.unavailable("grok") == (
+        "grok cannot suggest tasks yet: choose claude or codex."
+    )
+    assert sandbox.calls() == []
+
+
+def test_e2e_start_task_does_not_let_grok_suggest_and_asks_again(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+    sandbox.install("grok")
+
+    # Space octo, have an agent suggest, grok (refused), then no answer.
+    done = tk_octo(sandbox, "/start-task\n1\n2\n3\n")
+
+    assert_ended_cleanly(done)
+    assert "grok cannot suggest tasks yet: choose claude or codex." in done.stdout
+    # The line console asks the same list again without showing it again.
+    agents = done.stdout.split("Agents:", 1)[1]
+    assert agents.count("Choose [1-3]: ") == 2
+    assert not any(call[0] == "grok" for call in sandbox.calls())
+    assert changes(sandbox) == []
+
+
 PROJECT = Project(
     name="tk-octo",
     root=ROOT,
@@ -1280,6 +1752,13 @@ class World:
     email_set: str | None = OWNER
     tasks: dict[str, str] = field(default_factory=dict)
     open_records: list[TaskRecord] = field(default_factory=list)
+    records: list[TaskRecord] = field(default_factory=list)
+    commits: dict[Path, list[str]] = field(default_factory=dict)
+    suggestions: list[Suggestion] = field(default_factory=list)
+    cannot_suggest: dict[str, str] = field(default_factory=dict)
+    asked: list[tuple[str, str, list[TaskRecord], dict[Path, list[str]]]] = field(
+        default_factory=list
+    )
     tabs: list[FoundTab] = field(default_factory=list)
     tabs_later: list[FoundTab] | None = None
     tabs_read: int = 0
@@ -1308,6 +1787,7 @@ class World:
             projects=FakeWorkbranch(self),
             accounts=FakeGit(self),
             tasks=FakeTasks(self),
+            advisors=FakeAdvisors(self),
         )
         return console
 
@@ -1412,6 +1892,11 @@ class FakeGit:
     def email(self, project: Project) -> str | None:
         return self.world.email_set
 
+    def recent_commits(self, base: Path, limit: int) -> Sequence[str]:
+        if "recent_commits" in self.world.failing:
+            raise Failed("git: not a git repository")
+        return self.world.commits.get(base, [])[:limit]
+
     def branch_problem(self, project: Project, name: str) -> str | None:
         if name in self.world.in_git:
             return f"{name} already exists in git: choose another name."
@@ -1435,6 +1920,11 @@ class FakeTasks:
     ) -> None:
         self.world.did("start", project, branch, agent, title, owner)
 
+    def records_of(self, project: str) -> Sequence[TaskRecord]:
+        if "records_of" in self.world.failing:
+            raise Failed("The database cannot be used: it follows another ontology")
+        return self.world.records
+
     def open_tasks(self) -> Sequence[TaskRecord]:
         if "open_tasks" in self.world.failing:
             raise Failed("The database cannot be used: it follows another ontology")
@@ -1442,6 +1932,35 @@ class FakeTasks:
 
     def complete(self, task: TaskRecord, owner: str) -> None:
         self.world.did("complete", task.key, owner)
+
+
+@dataclass
+class FakeAdvisors:
+    world: World
+
+    def unavailable(self, kind: str) -> str | None:
+        return self.world.cannot_suggest.get(kind)
+
+    def suggest(
+        self,
+        kind: str,
+        project: Project,
+        tasks: Sequence[TaskRecord],
+        commits: Mapping[Path, Sequence[str]],
+    ) -> Sequence[Suggestion]:
+        self.world.asked.append(
+            (
+                kind,
+                project.name,
+                list(tasks),
+                {base: list(lines) for base, lines in commits.items()},
+            )
+        )
+        if "suggest" in self.world.failing:
+            raise Failed("claude: no answer within 300 seconds")
+        if "suggest" in self.world.interrupting:
+            raise Cancelled
+        return self.world.suggestions
 
 
 def test_flow_starts_the_agent_records_the_task_then_sends_the_summary() -> None:
@@ -1472,7 +1991,7 @@ def test_flow_shows_the_summary_before_it_asks_to_confirm() -> None:
         pytest.param("fix the login bug", [], id="at-the-space"),
         pytest.param("fix the login bug", ["1"], id="at-the-branch"),
         pytest.param("fix the login bug", ["1", "1"], id="at-the-agent"),
-        pytest.param("", ["1", "1", "1"], id="at-the-description"),
+        pytest.param("", ["1", "1", "1", "1"], id="at-the-description"),
         pytest.param("fix the login bug", ["1", "1", "1"], id="at-the-confirmation"),
         pytest.param("fix the login bug", ["1", "1", "1", "n"], id="refused"),
         pytest.param("fix the login bug", ["1", "1", "1", "No"], id="refused-in-full"),
@@ -1679,7 +2198,7 @@ def test_flow_stops_with_the_reason_a_tool_gives(world: World, reason: str) -> N
 def test_flow_asks_what_to_do_when_the_command_did_not_say() -> None:
     world = World()
 
-    console = world.flow("", "1", "1", "1", "", "   ", "  fix the login bug ", "")
+    console = world.flow("", "1", "1", "1", "1", "", "   ", "  fix the login bug ", "")
 
     assert console.shown.count("What should the agent do? ") == 3
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
@@ -2007,7 +2526,7 @@ def test_e2e_start_task_alone_asks_what_the_agent_should_do(
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
 
-    done = tk_octo(sandbox, "/start-task\n1\n1\n1\n   \n 로그인 버그 \n\n")
+    done = tk_octo(sandbox, "/start-task\n1\n1\n1\n1\n   \n 로그인 버그 \n\n")
 
     assert_ended_cleanly(done)
     assert done.stdout.count("What should the agent do? ") == 2
@@ -2714,6 +3233,47 @@ def test_e2e_start_task_on_a_new_branch_makes_it_then_starts_there(
     assert f"tk-octo:{branch}" in last_line(done)
 
 
+def test_e2e_start_task_starts_the_work_claude_suggests(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    workbranch_adds(sandbox, root, ("fix-login-retry", "fix/login-retry"), "main")
+    agent_starts(sandbox)
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+    summary = "\n".join(
+        [
+            "Action: start_task",
+            "Object: Task tk-octo:fix/login-retry",
+            "Request: Retry the login when the token expired",
+            "Space: octo",
+            "Branch: fix/login-retry (new)",
+            "Agent: claude",
+            f"Folder: {root / 'fix-login-retry'}",
+            "Why: The intent plans it and the last commits lead to it.",
+            "Evidence: docs/intents/AUTH001.md, src/login.py",
+        ]
+    )
+
+    # Space octo, have an agent suggest, claude, the first suggestion, Start.
+    done = tk_octo(sandbox, "/start-task\n1\n2\n1\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert summary + "\nStart? [Y/n] " in done.stdout
+    asked = [call for call in sandbox.calls() if call[0] == "claude"]
+    assert len(asked) == 1
+    assert asked[0][asked[0].index("--tools") + 1] == "Read,Grep,Glob"
+    asking = [call[0] for call in sandbox.calls()].index("claude")
+    assert sandbox.folders()[asking] == root / "_base" / "tk-octo"
+    assert [call for call in changes(sandbox) if call[0] != "claude"] == [
+        ["workbranch", "add", "fix-login-retry"],
+        tab_created(root, "fix-login-retry", "fix/login-retry"),
+        sent(summary),
+    ]
+    [task] = recorded(sandbox.database)
+    assert task["task_id"] == "tk-octo:fix/login-retry"
+    assert task["title"] == "Retry the login when the token expired"
+
+
 def test_e2e_refusing_a_new_branch_makes_nothing(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -3179,6 +3739,7 @@ def run_on_a_screen(world: World, request: str, *answers: str) -> list[str]:
             projects=FakeWorkbranch(world),
             accounts=FakeGit(world),
             tasks=FakeTasks(world),
+            advisors=FakeAdvisors(world),
         )
     return screen.shown
 
@@ -3217,3 +3778,211 @@ def test_flow_on_a_screen_stopped_before_starting_changes_nothing(
 
     assert world.calls == []
     assert shown[-1] == "Cancelled."
+
+
+# Work an agent suggests, when /start-task was given nothing to do.
+
+LOGIN = Suggestion(
+    "Retry the login when the token expired",
+    "fix",
+    "login-retry",
+    "The intent plans it.",
+    ("docs/intents/AUTH001.md", "src/login.py"),
+)
+EXPORT = Suggestion(
+    "Export the tasks as CSV", "feat", "export", "Asked for twice.", ("README.md",)
+)
+SUGGESTED = Branch("fix/login-retry", ROOT / "fix-login-retry")
+# Space, the way "suggest", and the agent claude.
+SUGGEST = ("1", "2", "1")
+
+
+def suggesting_world(**changes: object) -> World:
+    world = World(suggestions=[LOGIN, EXPORT])
+    return replace(world, **changes)
+
+
+def test_flow_asks_how_to_say_what_to_do_only_when_the_command_did_not() -> None:
+    told = World().flow("fix the login bug", "1", "1", "1", "")
+    untold = World().flow("", "1", "1", "1", "1", "fix the login bug", "")
+
+    assert "What to do:" not in "\n".join(told.shown)
+    assert "What to do:\n  1) Write it\n  2) Ask an agent" in untold.shown
+
+
+def test_flow_starts_the_suggested_work_on_its_new_branch() -> None:
+    world = suggesting_world()
+
+    console = world.flow("", *SUGGEST, "1", "")
+
+    summary = "\n".join(
+        [
+            "Action: start_task",
+            "Object: Task tk-octo:fix/login-retry",
+            "Request: Retry the login when the token expired",
+            "Space: octo",
+            "Branch: fix/login-retry (new)",
+            "Agent: claude",
+            f"Folder: {SUGGESTED.folder}",
+            "Why: The intent plans it.",
+            "Evidence: docs/intents/AUTH001.md, src/login.py",
+        ]
+    )
+    assert summary in console.shown
+    assert not any(line.startswith("Branches of") for line in lines(console))
+    assert not any(line.startswith("Name of the new branch") for line in lines(console))
+    assert console.shown.count("Agents:\n  1) claude\n  2) codex\n  3) grok") == 1
+    assert world.calls == [
+        ("add", "tk-octo", SUGGESTED.name, str(SUGGESTED.folder)),
+        ("open_tab", "w1", str(SUGGESTED.folder), SUGGESTED.name, "claude"),
+        START_AGENT,
+        (
+            "start",
+            "tk-octo",
+            SUGGESTED.name,
+            "claude",
+            "Retry the login when the token expired",
+            OWNER,
+        ),
+        ("prompt", "t7", summary),
+    ]
+
+
+def test_flow_shows_each_suggestion_with_why_and_evidence() -> None:
+    world = suggesting_world()
+
+    console = world.flow("", *SUGGEST)
+
+    assert (
+        "Suggestions of claude:\n"
+        "[fix] Retry the login when the token expired\n"
+        "  Why: The intent plans it.\n"
+        "  Evidence: docs/intents/AUTH001.md, src/login.py\n"
+        "[feat] Export the tasks as CSV\n"
+        "  Why: Asked for twice.\n"
+        "  Evidence: README.md"
+    ) in console.shown
+    assert (
+        "Start which?\n"
+        "  1) [fix] Retry the login when the token expired\n"
+        "  2) [feat] Export the tasks as CSV"
+    ) in console.shown
+
+
+def test_flow_gives_the_agent_the_tasks_and_recent_commits_of_the_project() -> None:
+    records = [TaskRecord("tk-octo", "feat/a", "claude", "first", OWNER, "completed")]
+    world = suggesting_world(records=records, commits={PROJECT.base: ["abc1234 init"]})
+
+    world.flow("", *SUGGEST)
+
+    assert world.asked == [
+        ("claude", "tk-octo", records, {PROJECT.base: ["abc1234 init"]})
+    ]
+
+
+def test_flow_refuses_an_agent_that_cannot_suggest_and_asks_again() -> None:
+    reason = "grok cannot suggest tasks yet: choose claude or codex."
+    world = suggesting_world(cannot_suggest={"grok": reason})
+
+    console = world.flow("", "1", "2", "3", "2", "1", "")
+
+    assert reason in console.shown
+    assert world.asked[0][0] == "codex"
+    assert world.calls[1][-1] == "codex"
+
+
+def test_flow_leaves_out_suggestions_on_branches_that_have_a_task() -> None:
+    world = suggesting_world(tasks={"fix/login-retry": "completed"})
+
+    console = world.flow("", *SUGGEST, "1", "")
+
+    assert "Start which?\n  1) [feat] Export the tasks as CSV" in console.shown
+    export = ("add", "tk-octo", "feat/export", str(ROOT / "feat-export"))
+    assert world.calls[0] == export
+
+
+def test_flow_with_only_suggestions_that_have_a_task_changes_nothing() -> None:
+    world = suggesting_world(suggestions=[LOGIN], tasks={"fix/login-retry": "started"})
+
+    console = world.flow("", *SUGGEST)
+
+    assert console.shown[-1] == (
+        "claude suggested only work on branches that have a task: "
+        "write what to do instead."
+    )
+    assert world.calls == []
+
+
+def test_flow_asks_the_name_again_when_the_suggested_one_cannot_be_used() -> None:
+    world = suggesting_world(in_git={"fix/login-retry"})
+
+    console = world.flow("", *SUGGEST, "1", "login-again", "")
+
+    assert "fix/login-retry already exists in git: choose another name." in (
+        console.shown
+    )
+    assert "Name of the new branch (after fix): " in console.shown
+    assert "Branch: fix/login-again (new)" in lines(console)
+    assert world.calls[0][2] == "fix/login-again"
+
+
+def test_flow_names_a_suggestion_after_a_feature_base_without_its_type() -> None:
+    world = suggesting_world(project=replace(PROJECT, base_branches=("feat/x",)))
+
+    console = world.flow("", *SUGGEST, "1", "")
+
+    assert "Branch: feat/x-login-retry (new)" in lines(console)
+    assert not any(line.startswith("Task type") for line in lines(console))
+
+
+def test_flow_says_why_when_the_agent_gives_no_suggestion() -> None:
+    world = suggesting_world(failing={"suggest"})
+
+    console = world.flow("", *SUGGEST)
+
+    assert console.shown[-1] == "claude: no answer within 300 seconds"
+    assert world.calls == []
+
+
+def test_flow_cancels_when_the_agent_is_stopped() -> None:
+    world = suggesting_world(interrupting={"suggest"})
+
+    console = world.flow("", *SUGGEST)
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+def test_flow_says_it_is_asking_the_agent_before_it_waits() -> None:
+    world = suggesting_world()
+
+    console = world.flow("", *SUGGEST)
+
+    asking = (
+        "Asking claude what to start next in tk-octo. "
+        "This can take a few minutes; Ctrl+C cancels."
+    )
+    assert console.shown.index(asking) < console.shown.index(
+        next(line for line in console.shown if line.startswith("Suggestions of"))
+    )
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param(["1"], id="at-the-way"),
+        pytest.param(["1", "2"], id="at-the-agent"),
+        pytest.param([*SUGGEST], id="at-the-suggestion"),
+        pytest.param([*SUGGEST, "1"], id="at-the-confirmation"),
+        pytest.param([*SUGGEST, "1", "n"], id="refused"),
+    ],
+)
+def test_flow_with_suggestions_that_is_cancelled_changes_nothing(
+    answers: list[str],
+) -> None:
+    world = suggesting_world()
+
+    console = world.flow("", *answers)
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []

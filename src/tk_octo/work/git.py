@@ -32,6 +32,28 @@ class Git:
         )
         return printed.strip() or None
 
+    def recent_commits(self, base: Path, limit: int) -> list[str]:
+        """Return the last ``limit`` commits of the repository at ``base``.
+
+        Each is its short hash and its subject on one line, the newest first. A
+        repository without a commit yet has none.
+        """
+        printed = run(
+            [
+                "git",
+                "-C",
+                str(base),
+                "log",
+                "--oneline",
+                "--no-decorate",
+                f"--max-count={limit}",
+                # A repository without a commit has no HEAD to read from yet.
+                "--ignore-missing",
+                "HEAD",
+            ]
+        )
+        return printed.splitlines()
+
     def branch_problem(self, project: Project, name: str) -> str | None:
         """Return why ``name`` cannot be a new branch of ``project``, or None.
 
@@ -47,7 +69,7 @@ class Git:
                 # git did not answer: it was interrupted or took too long.
                 raise
             return f'"{name}" is not a valid branch name: choose another name.'
-        for base in project.repo_bases or (project.base,):
+        for base in project.bases:
             for branch in _branches(base):
                 if branch == name:
                     return f"{name} already exists in git: choose another name."

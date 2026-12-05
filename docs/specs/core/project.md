@@ -9,6 +9,14 @@
 - license 는 MIT 다. 넣은 제3자 소스의 license 사본도 `license-files` 에 있어 배포 패키지에 함께 실린다.
 - 제3자 소스는 `src/tk_octo/_vendor/` 에 넣어 패키지와 함께 배포한다 (`docs/specs/onto/engine.md`).
 
+## 코드 배치
+
+- Python 파일 하나에는 class 를 하나만 둔다. 예외, dataclass, Protocol, 모듈 안에서만 쓰는 private class 도 각각 하나로 센다. 파일 이름은 class 이름의 snake_case 다 (`FoundTab` → `found_tab.py`).
+- class 가 없는 모듈 (함수와 상수만) 은 이 규칙과 상관없다.
+- 여러 class 를 한 이름 아래 묶을 때는 패키지로 만들고, 그 `__init__.py` 가 class 들을 다시 내보낸다 (`from tk_octo.work.flow import Space` 는 패키지가 된 뒤에도 그대로 쓴다).
+- 적용된 곳: `src/tk_octo/work/`. 아직 맞추지 않은 곳: `src/tk_octo/cli.py` (3), `src/tk_octo/tui.py` (4). 이 둘은 따로 맞춘다.
+- 테스트 (`tests/`) 와 넣은 제3자 소스 (`src/tk_octo/_vendor/`) 는 이 규칙에서 뺀다.
+
 ## 검사
 
 | 검사 | 명령 |

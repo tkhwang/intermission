@@ -13,6 +13,7 @@ OCTO 는 Office of the CTO 의 줄임말입니다. 소프트웨어 개발자를 
   - Herdr.app. `herdr-app` 과 `hc` 명령이 `PATH` 에 있어야 합니다. `tk-octo` 는 Herdr.app 의 terminal 에서 실행합니다.
   - [workbranch](https://github.com/tkhwang/workbranch). project 가 workbranch 에 등록되어 있어야 합니다.
   - git. 각 project 에 `user.email` 이 있어야 하고, 그 값이 task 의 owner 가 됩니다.
+  - agent 에게 할 일을 제안받으려면: 로그인된 Claude Code (`claude`) 나 Codex (`codex`). claude 2.1.336, codex 0.172.0 으로 확인했습니다.
 
 ## 설치
 
@@ -43,6 +44,13 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 3. agent 를 고릅니다: claude, codex, grok.
 4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다.
 5. summary 를 읽고 Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다.
+
+`/start-task` 뒤에 아무것도 적지 않으면 tk-octo 는 space 를 고른 뒤 할 일을 어떻게 정할지 묻습니다: 직접 쓰거나, agent 에게 제안받습니다. 제안받을 때는 이렇게 됩니다.
+
+1. agent 를 고릅니다: claude 나 codex. 그 agent 가 할 일을 제안하고, 고른 일도 맡습니다. grok 은 아직 제안할 수 없어서, 고르면 이유를 보이고 다시 묻습니다.
+2. agent 가 아무것도 바꾸지 않고 project 를 한 번 읽습니다: 코드와 문서, 최근 commit, task 기록. 그리고 시작할 일 3–5개를 이유와 근거 파일과 함께 답합니다. 몇 분 걸릴 수 있고, Ctrl+C 로 취소합니다.
+3. 하나를 고릅니다. 언제나 제안에서 이름을 딴 새 branch 에서 시작하고 (`fix/login-retry`), 그 이름을 쓸 수 없으면 다른 이름을 묻습니다. 이미 task 가 있는 branch 의 일은 목록에서 빠집니다.
+4. `Why:` 와 `Evidence:` 줄이 더해진 summary 를 읽고 확인합니다. agent 도 같은 summary 를 받습니다.
 
 그다음 tk-octo 는 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보냅니다. agent 가 시작하면서 질문에서 멈추면 tk-octo 가 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
 

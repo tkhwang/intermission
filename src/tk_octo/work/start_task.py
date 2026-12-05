@@ -1,15 +1,17 @@
 """The /start-task flow: choose what to start, confirm it, then start it.
 
-Choosing changes nothing. Once the user has confirmed, the steps run in this
-order: create the branch when it is new, open a tab, start the agent, record
-the task, send the summary.
+What to do is written by the user, or chosen from the work a coding agent
+suggests after it read the project. Choosing changes nothing. Once the user
+has confirmed, the steps run in this order: create the branch when it is new,
+open a tab, start the agent, record the task, send the summary.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from tk_octo.work.flow import (
     Accounts,
+    Advisors,
     Agent,
     Branch,
     Cancelled,
@@ -19,11 +21,17 @@ from tk_octo.work.flow import (
     Projects,
     Space,
     Spaces,
+    Suggestion,
     Tab,
     Tasks,
     choose,
     confirm,
 )
+
+# How many recent commits of each repository an agent is shown to suggest work.
+RECENT_COMMITS = 20
+# The two ways to say what to do, when the command did not say it.
+WAYS = ("Write it", "Ask an agent")
 
 
 @dataclass(frozen=True)
@@ -37,6 +45,8 @@ class Start:
     agent: str
     owner: str
     new: bool = False
+    why: str = ""
+    evidence: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -45,18 +55,23 @@ class Start:
 
     @property
     def summary(self) -> str:
-        """What is started, as the user confirms it and as the agent gets it."""
-        return "\n".join(
-            [
-                "Action: start_task",
-                f"Object: Task {self.key}",
-                f"Request: {self.request}",
-                f"Space: {self.space.name}",
-                f"Branch: {self.branch.name}{' (new)' if self.new else ''}",
-                f"Agent: {self.agent}",
-                f"Folder: {self.branch.folder}",
-            ]
-        )
+        """What is started, as the user confirms it and as the agent gets it.
+
+        Work an agent suggested also says why, and which files show it.
+        """
+        lines = [
+            "Action: start_task",
+            f"Object: Task {self.key}",
+            f"Request: {self.request}",
+            f"Space: {self.space.name}",
+            f"Branch: {self.branch.name}{' (new)' if self.new else ''}",
+            f"Agent: {self.agent}",
+            f"Folder: {self.branch.folder}",
+        ]
+        if self.why:
+            lines.append(f"Why: {self.why}")
+            lines.append(f"Evidence: {', '.join(self.evidence) or '(none)'}")
+        return "\n".join(lines)
 
 
 def _ask_new_branch(
@@ -65,25 +80,36 @@ def _ask_new_branch(
     projects: Projects,
     accounts: Accounts,
     tasked: Collection[str],
+    suggested: Suggestion | None = None,
 ) -> Branch:
     """Ask for the type and the name of a new branch, and return what it will be.
 
     Nothing is made yet. A type or a name that cannot be used is asked again,
     with the reason: a branch in ``tasked`` already has a task, started or
-    completed. Raises ``Failed`` when the project gets no new branch.
+    completed. The type and the name of ``suggested`` are tried first, without
+    asking; the name is asked only when it cannot be used. Raises ``Failed``
+    when the project gets no new branch.
     """
     parent = projects.parent_branch(project)
     task_type = None
     if parent is None:
         types = projects.task_types()
+        if suggested is not None and suggested.kind in types:
+            task_type = suggested.kind
         while task_type is None:
             answer = console.ask(f"Task type ({', '.join(types)}) [feat]: ").strip()
             if (answer or "feat") in types:
                 task_type = answer or "feat"
             else:
                 console.show(f'"{answer}" is not a task type.')
+    first = suggested.name if suggested is not None else None
     while True:
-        name = console.ask(f"Name of the new branch (after {parent or task_type}): ")
+        if first is not None:
+            name, first = first, None
+        else:
+            name = console.ask(
+                f"Name of the new branch (after {parent or task_type}): "
+            )
         try:
             branch = projects.name_branch(project, name.strip(), task_type)
         except Failed as failed:
@@ -108,19 +134,14 @@ def _space_label(space: Space, project: Project | None) -> str:
     return f"[{project.name if project else '-'}] {space.name}"
 
 
-def _plan(
-    request: str,
-    console: Console,
-    spaces: Spaces,
-    projects: Projects,
-    accounts: Accounts,
-    tasks: Tasks,
-) -> Start:
-    """Ask what to start, show the summary, and return it once it is confirmed.
+def _choose_space(
+    console: Console, spaces: Spaces, projects: Projects
+) -> tuple[Space, Project]:
+    """Ask for the space to start in, and return it and the project it works on.
 
-    Nothing is changed here. Raises ``Cancelled`` when the user leaves a
-    question or refuses the summary, and ``Failed`` when the task cannot be
-    started as things are.
+    Every space is listed; one outside a project is refused with the reason.
+    Raises ``Failed`` when herdr or workbranch cannot be used, or herdr has no
+    space.
     """
     reason = spaces.unavailable() or projects.unavailable()
     if reason:
@@ -141,13 +162,34 @@ def _plan(
 
     labels = [_space_label(space, owners.get(space.id)) for space in found]
     space = found[choose(console, "Spaces:", labels, outside_a_project)]
-    project = owners[space.id]
+    return space, owners[space.id]
+
+
+def _owner(accounts: Accounts, project: Project) -> str:
+    """Return who owns a task of ``project``: the ``user.email`` of its git.
+
+    Raises ``Failed`` when git has none.
+    """
     owner = accounts.email(project)
     if owner is None:
         raise Failed(
             f"git has no user.email in {project.base}: set it to own the task."
         )
-    statuses = tasks.tasks_of(project.name)
+    return owner
+
+
+def _choose_branch(
+    console: Console,
+    space: Space,
+    project: Project,
+    projects: Projects,
+    accounts: Accounts,
+    statuses: Mapping[str, str],
+) -> tuple[Branch, bool]:
+    """Ask for the branch to start on, and return it and whether it is new.
+
+    A branch with a task, started or completed, is refused with the reason.
+    """
 
     def has_a_task(index: int) -> str | None:
         if index == len(project.branches):
@@ -168,17 +210,152 @@ def _plan(
     ]
     title = f"Branches of {project.name} (space {space.name}):"
     index = choose(console, title, [*labels, "(new branch)"], has_a_task)
-    new = index == len(project.branches)
-    if new:
-        branch = _ask_new_branch(console, project, projects, accounts, statuses)
-    else:
-        branch = project.branches[index]
+    if index == len(project.branches):
+        return _ask_new_branch(console, project, projects, accounts, statuses), True
+    return project.branches[index], False
+
+
+def _choose_agent(console: Console, tasks: Tasks) -> str:
+    """Ask for the coding agent that works on the task, and return its kind."""
     kinds = tasks.agents()
-    agent = kinds[choose(console, "Agents:", kinds)]
+    return kinds[choose(console, "Agents:", kinds)]
+
+
+def _ask_request(console: Console, request: str) -> str:
+    """Return what the agent should do: ``request``, or the answer when it is blank."""
     request = request.strip()
     while not request:
         request = console.ask("What should the agent do? ").strip()
-    start = Start(request, space, project, branch, agent, owner, new)
+    return request
+
+
+def _choose_way(console: Console) -> bool:
+    """Ask how to say what to do, and return whether an agent suggests it."""
+    return choose(console, "What to do:", WAYS) == 1
+
+
+def _choose_advisor(console: Console, tasks: Tasks, advisors: Advisors) -> str:
+    """Ask for the agent that suggests the work and then does it.
+
+    An agent that cannot suggest work is refused with the reason.
+    """
+    kinds = tasks.agents()
+    return kinds[
+        choose(
+            console, "Agents:", kinds, lambda index: advisors.unavailable(kinds[index])
+        )
+    ]
+
+
+def _describe(suggestion: Suggestion) -> str:
+    """Show a suggestion: what to do, then why, and the files that show it."""
+    return "\n".join(
+        [
+            f"[{suggestion.kind}] {suggestion.title}",
+            f"  Why: {suggestion.why}",
+            f"  Evidence: {', '.join(suggestion.evidence) or '(none)'}",
+        ]
+    )
+
+
+def _suggest(
+    console: Console,
+    agent: str,
+    project: Project,
+    projects: Projects,
+    accounts: Accounts,
+    tasks: Tasks,
+    advisors: Advisors,
+    statuses: Mapping[str, str],
+) -> Suggestion:
+    """Have ``agent`` suggest work in ``project``, and return the one chosen.
+
+    A suggestion on a branch that already has a task, started or completed, is
+    left out. Raises ``Cancelled`` when the user stops the agent or leaves the
+    list, and ``Failed`` when no suggestion is left to choose.
+    """
+    # A project that gets no new branch cannot start a suggestion: say so first.
+    projects.parent_branch(project)
+    records = tasks.records_of(project.name)
+    commits = {
+        base: accounts.recent_commits(base, RECENT_COMMITS) for base in project.bases
+    }
+    console.show(
+        f"Asking {agent} what to start next in {project.name}. "
+        "This can take a few minutes; Ctrl+C cancels."
+    )
+    found = advisors.suggest(agent, project, records, commits)
+    left = [one for one in found if not _has_a_task(one, project, projects, statuses)]
+    if not left:
+        raise Failed(
+            f"{agent} suggested only work on branches that have a task: "
+            "write what to do instead."
+        )
+    console.show("\n".join([f"Suggestions of {agent}:", *map(_describe, left)]))
+    labels = [f"[{one.kind}] {one.title}" for one in left]
+    return left[choose(console, "Start which?", labels)]
+
+
+def _has_a_task(
+    suggestion: Suggestion,
+    project: Project,
+    projects: Projects,
+    statuses: Mapping[str, str],
+) -> bool:
+    """Tell whether the branch ``suggestion`` names already has a task.
+
+    A name that gives no branch here is kept: it is asked again once chosen.
+    """
+    try:
+        branch = projects.name_branch(project, suggestion.name, suggestion.kind)
+    except Failed:
+        return False
+    return branch.name in statuses
+
+
+def _plan(
+    request: str,
+    console: Console,
+    spaces: Spaces,
+    projects: Projects,
+    accounts: Accounts,
+    tasks: Tasks,
+    advisors: Advisors,
+) -> Start:
+    """Ask what to start, show the summary, and return it once it is confirmed.
+
+    When the command did not say what to do, the user writes it or has an
+    agent suggest it. Nothing is changed here. Raises ``Cancelled`` when the
+    user leaves a question or refuses the summary, and ``Failed`` when the task
+    cannot be started as things are.
+    """
+    space, project = _choose_space(console, spaces, projects)
+    owner = _owner(accounts, project)
+    statuses = tasks.tasks_of(project.name)
+    if not request.strip() and _choose_way(console):
+        agent = _choose_advisor(console, tasks, advisors)
+        chosen = _suggest(
+            console, agent, project, projects, accounts, tasks, advisors, statuses
+        )
+        branch = _ask_new_branch(console, project, projects, accounts, statuses, chosen)
+        start = Start(
+            chosen.title,
+            space,
+            project,
+            branch,
+            agent,
+            owner,
+            new=True,
+            why=chosen.why,
+            evidence=chosen.evidence,
+        )
+    else:
+        branch, new = _choose_branch(
+            console, space, project, projects, accounts, statuses
+        )
+        agent = _choose_agent(console, tasks)
+        request = _ask_request(console, request)
+        start = Start(request, space, project, branch, agent, owner, new)
     console.show(start.summary)
     if not confirm(console, "Start?"):
         raise Cancelled
@@ -256,10 +433,13 @@ def run(
     projects: Projects,
     accounts: Accounts,
     tasks: Tasks,
+    advisors: Advisors,
 ) -> None:
     """Start the work that ``request`` describes, and ask for what it lacks.
 
     The user chooses a space, a branch and an agent, and confirms the summary.
+    Without ``request``, the user may instead have an agent suggest the work: it
+    then starts on a new branch named after the suggestion.
     Until then nothing is changed: leaving a question shows ``Cancelled.`` and
     anything that stands in the way is shown as a reason on one line.
 
@@ -269,7 +449,7 @@ def run(
     again. An agent that did not get the summary keeps running with its task.
     """
     try:
-        start = _plan(request, console, spaces, projects, accounts, tasks)
+        start = _plan(request, console, spaces, projects, accounts, tasks, advisors)
     except Cancelled:
         console.show("Cancelled.")
         return
