@@ -99,25 +99,13 @@ def _ask_new_branch(
 
 
 def _space_label(space: Space, project: Project | None) -> str:
-    """Name a space in the list: ``[project] branch``.
+    """Name a space in the list: ``[project] space``.
 
-    The branch is the one whose task folder the space works in. A space that
-    works in no task folder, such as the root of the project, is named by its
-    own name, and a space outside every project gets ``[-]``.
+    The space keeps its own name, so spaces that work in the same folder can
+    be told apart; the branch is chosen in the next question. A space outside
+    every project gets ``[-]``.
     """
-    if project is None:
-        return f"[-] {space.name}"
-    here = [folder.resolve() for folder in space.folders]
-    branch = next(
-        (
-            branch
-            for folder in here
-            for branch in project.branches
-            if folder.is_relative_to(branch.folder.resolve())
-        ),
-        None,
-    )
-    return f"[{project.name}] {branch.name if branch else space.name}"
+    return f"[{project.name if project else '-'}] {space.name}"
 
 
 def _plan(
@@ -141,13 +129,18 @@ def _plan(
     if not found:
         raise Failed("herdr has no space to start a task in.")
     owners = projects.projects_of(found)
-    labels = [_space_label(space, owners.get(space.id)) for space in found]
-    space = found[choose(console, "Spaces:", labels)]
-    if space.id not in owners:
-        raise Failed(
-            f"{space.name} is not a workbranch project: "
+
+    def outside_a_project(index: int) -> str | None:
+        candidate = found[index]
+        if candidate.id in owners:
+            return None
+        return (
+            f"{candidate.name} is not a workbranch project: "
             "choose a space that works in a folder of one."
         )
+
+    labels = [_space_label(space, owners.get(space.id)) for space in found]
+    space = found[choose(console, "Spaces:", labels, outside_a_project)]
     project = owners[space.id]
     owner = accounts.email(project)
     if owner is None:
@@ -173,7 +166,7 @@ def _plan(
         else branch.name
         for branch in project.branches
     ]
-    title = f"Branches of {project.name}:"
+    title = f"Branches of {project.name} (space {space.name}):"
     index = choose(console, title, [*labels, "(new branch)"], has_a_task)
     new = index == len(project.branches)
     if new:

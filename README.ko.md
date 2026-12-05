@@ -36,8 +36,8 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 > /start-task fix the login bug
 ```
 
-1. Herdr space 를 고릅니다. 각 space 옆에 그 space 가 작업하는 workbranch project 가 나옵니다.
-2. 그 project 의 branch 를 고르거나 `(new branch)` 를 고릅니다. 새 branch 는 task type (Enter 를 누르면 `feat`) 과 이름을 묻고, workbranch 의 규칙대로 이름을 짓습니다. `main` 같은 base 에서는 `feat/login`, feature branch `feat/x` 에서는 `feat/x-login` 입니다.
+1. Herdr space 를 고릅니다. 각 space 는 그 space 가 작업하는 workbranch project 와 함께 `[<project>] <space 이름>` 으로 나옵니다. project 밖의 space 는 `[-]` 로 나오고, 고르면 이유를 보이고 다시 묻습니다.
+2. 그 project 의 branch 를 고르거나 `(new branch)` 를 고릅니다. 목록의 제목에 project 와 고른 space 가 나옵니다. 새 branch 는 task type (Enter 를 누르면 `feat`) 과 이름을 묻고, workbranch 의 규칙대로 이름을 짓습니다. `main` 같은 base 에서는 `feat/login`, feature branch `feat/x` 에서는 `feat/x-login` 입니다.
 3. agent 를 고릅니다: claude, codex, grok.
 4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다.
 5. summary 를 읽고 Enter 로 확인합니다 (`n` 은 취소). 이때까지는 아무것도 바꾸지 않습니다.

@@ -36,8 +36,8 @@ This opens the message window: type one message a line. Press Ctrl+D or Ctrl+C t
 > /start-task fix the login bug
 ```
 
-1. Choose the Herdr space. Each space shows the workbranch project it works in.
-2. Choose a branch of that project, or `(new branch)`. A new branch asks for its task type (`feat` when you press Enter) and its name, then is named the way workbranch names it: `feat/login` from a base such as `main`, or `feat/x-login` from a feature branch `feat/x`.
+1. Choose the Herdr space. Each space is shown as `[<project>] <space name>`, with the workbranch project it works in. A space outside every project shows `[-]`; choosing it tells you why and asks again.
+2. Choose a branch of that project, or `(new branch)`. The list is titled with the project and the space you chose. A new branch asks for its task type (`feat` when you press Enter) and its name, then is named the way workbranch names it: `feat/login` from a base such as `main`, or `feat/x-login` from a feature branch `feat/x`.
 3. Choose the agent: claude, codex or grok.
 4. Type what the agent should do, if you did not type it after the command.
 5. Read the summary and confirm it with Enter (`n` cancels). Nothing changes before this.

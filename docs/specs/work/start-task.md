@@ -18,9 +18,9 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 고르기와 확인까지는 아무것도 바꾸지 않는다. 번호가 아니거나 범위 밖인 답은 `Type a number from 1 to N.` 을 보이고 다시 묻는다.
 
-1. **space**: Herdr.app 의 space 를 모두 `[<project>] <branch>` 로 보인다. branch 는 space 의 terminal 이 일하는 task 폴더의 branch 다 (`[tk-octo] feat/a`). task 폴더에서 일하지 않는 space 는 branch 대신 space 이름을 보이고 (`[tk-octo] octo`), project 가 아닌 space 는 `[-] <space 이름>` 이다. 그것을 고르면 이유를 보이고 멈춘다.
+1. **space**: Herdr.app 의 space 를 모두 Herdr.app 의 순서대로 `[<project>] <space 이름>` 으로 보인다 (`[tk-octo] octo`). branch 는 보이지 않는다: 같은 task 폴더에서 일하는 space 들도 이름으로 구별되고, branch 는 3번에서 고른다. project 가 아닌 space 는 `[-] <space 이름>` 이다. 그것을 고르면 `<space> is not a workbranch project: choose a space that works in a folder of one.` 을 보이고 다시 묻는다.
 2. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다. 없으면 이유를 보이고 멈춘다.
-3. **branch**: project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)` 이고 고르면 `<branch> already has a task: choose another.`, completed 면 `(task completed)` 이고 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다.
+3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)` 이고 고르면 `<branch> already has a task: choose another.`, completed 면 `(task completed)` 이고 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다.
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
 6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
