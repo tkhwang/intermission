@@ -15,7 +15,7 @@
 ## Modules
 | code | name | code locations |
 |------|------|----------------|
-| CORE | 프로젝트 기반 (패키지 구성, 실행 명령, message 창 화면, 검사, CI) | `pyproject.toml`, `src/tk_octo/__init__.py`, `src/tk_octo/cli.py`, `src/tk_octo/tui.py`, `tests/test_cli.py`, `tests/test_tui.py`, `.github/workflows/` |
+| CORE | 프로젝트 기반 (패키지 구성, 실행 명령, message 창 화면, 설정, 검사, CI) | `pyproject.toml`, `src/tk_octo/__init__.py`, `src/tk_octo/cli.py`, `src/tk_octo/tui.py`, `src/tk_octo/settings/`, `tests/test_cli.py`, `tests/test_tui.py`, `tests/test_settings.py`, `.github/workflows/` |
 | ONTO | ontology (넣은 엔진, 정의, 원칙) | `src/tk_octo/_vendor/`, `src/tk_octo/ontology/`, `tests/test_vendor.py`, `tests/test_ontology.py` |
 | WORK | 작업 시작 (herdr, workbranch, coding agent 연동) | `src/tk_octo/work/`, `tests/test_work.py` |
 

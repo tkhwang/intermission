@@ -24,7 +24,7 @@
 - 여러 줄 입력 (Shift+Enter 등) — 긴 할 일을 한 줄로만 쓸 수 있다 · from: CORE002
 - 상태 표시줄 (모델, 작업 폴더 등) — 지금 어디서 무엇으로 일하는지 보이지 않는다 · from: CORE002
 - 세션이 끝나도 남는 입력 기록 — 다시 띄우면 이전 message 를 ↑ 로 부를 수 없다 · from: CORE002
-- `/settings` 와 `~/.config/tk-octo/config.toml` 의 답변 언어 (English / 한국어) — 화면 문구의 언어를 고를 수 없다 · from: WORK004
+- 화면 문구 (명령 설명, 안내, 질문, 고르기 제목, 오류 이유) 를 `/settings` 의 언어로 보이기 — 답변 언어는 제안에만 쓰여 한국어로 골라도 화면은 영어다. 문구를 내는 곳이 약 140 군데다 · from: CORE003
 - `cli.py`·`tui.py` 도 파일 하나에 class 하나로 나누기 — 코드 배치 규칙에서 빠진 두 파일이다 (`docs/specs/core/project.md`) · from: WORK004
 - 지원 범위를 넓힐 때 CI 에 python 버전과 OS matrix 를 더하기 — CI 는 ubuntu 의 python 3.13 하나만 돈다 · from: CORE001
 - CI 에서 `uv build` 를 돌리고 wheel 의 내용을 확인하기 — 빌드는 로컬 verify 에서만 확인한다 · from: ONTO001

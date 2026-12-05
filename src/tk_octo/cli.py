@@ -5,11 +5,12 @@ import contextlib
 import importlib
 import sys
 from collections.abc import Callable, Generator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tk_octo import __version__
+from tk_octo.settings import Language, config_path, load, save
 from tk_octo.work import Cancelled, Console, run_complete_task, run_start_task
-from tk_octo.work.flow import Tone, bad, prefixed
+from tk_octo.work.flow import Tone, bad, choose, good, info, prefixed
 
 PROMPT = "> "
 
@@ -43,6 +44,43 @@ def leave(request: str, console: Console) -> None:
     raise Leave
 
 
+def change_settings(request: str, console: Console) -> None:
+    """Run /settings: choose a setting and its value, and save it.
+
+    ``request`` is not used. Settings that cannot be used are told and shown
+    with their defaults; saving them again makes the file right. A value chosen
+    as it already is saves nothing, and leaving a choice changes nothing.
+    """
+    settings, problem = load()
+    if problem is not None:
+        bad(console, problem)
+    current = settings.answer_language
+    languages = list(Language)
+    try:
+        choose(console, "Settings:", [f"Answer language: {current.label}"])
+        index = choose(
+            console,
+            "Answer language:",
+            [
+                f"{language.label} (current)" if language is current else language.label
+                for language in languages
+            ],
+        )
+    except Cancelled:
+        return
+    chosen = languages[index]
+    if chosen is current and problem is None:
+        info(console, f"Answer language is already {chosen.label}.")
+        return
+    try:
+        saved = save(replace(settings, answer_language=chosen))
+    except OSError as error:
+        reason = error.strerror or str(error)
+        bad(console, f"Could not save the settings in {config_path()}: {reason}")
+        return
+    good(console, f"Answer language is now {chosen.label}, saved in {saved}.")
+
+
 # A command that runs an action is named after it: start_task is /start-task.
 COMMANDS: dict[str, Command] = {
     command.name: command
@@ -57,6 +95,11 @@ COMMANDS: dict[str, Command] = {
             "/complete-task",
             "Complete a started task and close the tabs of its agent.",
             run_complete_task,
+        ),
+        Command(
+            "/settings",
+            "Show and change the settings, such as the answer language of agents.",
+            change_settings,
         ),
         Command("/help", "Show this help.", show_help),
         Command("/exit", "Exit the message window.", leave),
@@ -127,7 +170,11 @@ def message_window(console: Console) -> None:
     /exit closes the window.
     Any other message gets one line that says what can be typed. A blank line
     gets no answer. A command that Ctrl+C interrupts gives the prompt back.
+    Settings that cannot be used are told before the first prompt.
     """
+    _settings, problem = load()
+    if problem is not None:
+        bad(console, problem)
     while True:
         try:
             message = console.ask(PROMPT).strip()
