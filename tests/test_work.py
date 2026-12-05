@@ -1786,6 +1786,8 @@ class World:
     tasks: dict[str, str] = field(default_factory=dict)
     open_records: list[TaskRecord] = field(default_factory=list)
     records: list[TaskRecord] = field(default_factory=list)
+    records_later: list[TaskRecord] | None = None
+    records_read: int = 0
     commits: dict[Path, list[str]] = field(default_factory=dict)
     suggestions: list[Suggestion] = field(default_factory=list)
     cannot_suggest: dict[str, str] = field(default_factory=dict)
@@ -1958,11 +1960,18 @@ class FakeTasks:
         self.world.did("start", project, branch, agent, title, owner)
 
     def records_of(self, project: str) -> Sequence[TaskRecord]:
-        """Return ``records``, then a task of ``OWNER`` for each branch in ``tasks``."""
-        if "records_of" in self.world.failing:
+        """Return ``records``, then a task of ``OWNER`` for each branch in ``tasks``.
+
+        A second look finds ``records_later`` in place of ``records`` when it is
+        set.
+        """
+        self.world.records_read += 1
+        again = self.world.records_read > 1
+        if ("records_of_again" if again else "records_of") in self.world.failing:
             raise Failed("The database cannot be used: it follows another ontology")
+        later = self.world.records_later
         return [
-            *self.world.records,
+            *(later if again and later is not None else self.world.records),
             *(
                 TaskRecord(project, branch, "claude", f"on {branch}", OWNER, status)
                 for branch, status in self.world.tasks.items()
@@ -2244,7 +2253,33 @@ def test_flow_stops_before_the_summary_when_the_tabs_cannot_be_found() -> None:
     console = world.flow("more", "1", "2", "2", "")
 
     assert console.shown[-1] == "hc: the terminals cannot be read"
+    assert not any(line.startswith("Action: resume_task") for line in console.shown)
     assert "Start? [Y/n] " not in console.shown
+    assert world.calls == []
+
+
+def test_flow_does_not_resume_a_task_completed_while_the_user_confirmed() -> None:
+    world = World(
+        records=[FIX_B_TASK], records_later=[replace(FIX_B_TASK, status="completed")]
+    )
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert resumed("more") in console.shown
+    assert console.shown[-1] == (
+        "Task tk-octo:fix/b is no longer started: nothing was resumed."
+    )
+    assert world.calls == []
+
+
+def test_flow_does_not_resume_when_the_task_cannot_be_looked_at_again() -> None:
+    world = World(records=[FIX_B_TASK], failing={"records_of_again"})
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert console.shown[-1] == (
+        "The database cannot be used: it follows another ontology"
+    )
     assert world.calls == []
 
 
@@ -2733,6 +2768,7 @@ def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
     )
     hc_shows(sandbox, "t8", root / "feat-a", status="working")
     before = recorded(sandbox.database)
+    calls = len(changes(sandbox))
     summary = "\n".join(
         [
             "Action: resume_task",
@@ -2753,7 +2789,7 @@ def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
     assert_ended_cleanly(again)
     assert "feat/a (task started)" in again.stdout
     assert summary + "\nStart? [Y/n] " in again.stdout
-    assert changes(sandbox)[2:] == [
+    assert changes(sandbox)[calls:] == [
         tab_created(root, "feat-a", "feat/a", "codex"),
         sent(summary),
     ]
@@ -2778,7 +2814,9 @@ def test_e2e_started_branch_of_someone_else_is_asked_again(
         f"feat/a is owned by {OWNER}, not lee@example.com: "
         "only its owner resumes its task."
     ) in again.stdout
-    assert again.stdout.count("Branches of tk-octo (space octo):") == 1
+    # The line chooser asks again with its prompt, not with the list.
+    refusal = again.stdout.index("only its owner resumes its task.")
+    assert "Choose [1-3]: " in again.stdout[refusal:]
     assert "Start? [Y/n] " not in again.stdout
     assert recorded(sandbox.database) == before
     assert len(changes(sandbox)) == calls

@@ -410,6 +410,25 @@ def _close(spaces: Spaces, tab: Tab, reason: str) -> str:
     return reason
 
 
+def _still_started(start: Resume, tasks: Tasks) -> str | None:
+    """Return why ``start`` cannot resume its task now, or None when it can.
+
+    The user may take a while to confirm, and the task may be completed
+    meanwhile, so it is looked at again just before anything changes.
+    """
+    task = next(
+        (
+            record
+            for record in tasks.records_of(start.task.project)
+            if record.branch == start.task.branch
+        ),
+        None,
+    )
+    if task is None or task.status != "started":
+        return f"Task {start.key} is no longer started: nothing was resumed."
+    return None
+
+
 def _send_summary(
     start: Start | Resume, agent: Agent, console: Console, spaces: Spaces
 ) -> None:
@@ -493,6 +512,7 @@ def run(
     agent that runs, and an agent whose task cannot be recorded is closed
     again. An agent that did not get the summary keeps running with its task.
     A resumed task is not recorded: its agent is started and gets the summary.
+    A task completed while the user confirmed is not resumed.
     """
     try:
         start = _plan(request, console, spaces, projects, accounts, tasks, advisors)
@@ -502,6 +522,14 @@ def run(
     except Failed as failed:
         bad(console, str(failed))
         return
+    if isinstance(start, Resume):
+        try:
+            reason = _still_started(start, tasks)
+        except Failed as failed:
+            reason = str(failed)
+        if reason:
+            bad(console, reason)
+            return
     if isinstance(start, Start) and start.new:
         info(console, f"Creating {start.branch.name} with workbranch...")
         try:

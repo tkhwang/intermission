@@ -73,7 +73,7 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 
    agent 가 일하는 중인 tab 에는 ` (working)`, tk-octo 가 도는 tab 에는 ` (tk-octo)` 가 붙는다. 이어서 시작하기는 tab 을 닫지 않는다.
 
-그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다.
+그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다. 확인을 기다리는 사이 Task 가 끝났을 수 있으므로, tab 을 열기 전에 Task 를 다시 읽는다. 더는 started 가 아니면 `Task <key> is no longer started: nothing was resumed.` 를, 다시 읽기가 실패하면 그 이유를 보이고 아무것도 바꾸지 않는다.
 
 ## 제안받기
 
