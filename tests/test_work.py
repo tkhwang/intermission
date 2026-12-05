@@ -4660,14 +4660,20 @@ def test_flow_shows_each_suggestion_with_why_and_evidence() -> None:
     console = world.flow("", *SUGGEST)
 
     assert (
-        "Suggestions of claude:\n"
-        "[fix] Retry the login when the token expired\n"
-        "  Why: The intent plans it.\n"
-        "  Evidence: docs/intents/AUTH001.md, src/login.py\n"
-        "[feat] Export the tasks as CSV\n"
-        "  Why: Asked for twice.\n"
-        "  Evidence: README.md"
+        "  1. [fix] Retry the login when the token expired\n"
+        "\n"
+        "     Why:      The intent plans it.\n"
+        "\n"
+        "     Evidence: docs/intents/AUTH001.md, src/login.py\n"
+        "\n"
+        "\n"
+        "  2. [feat] Export the tasks as CSV\n"
+        "\n"
+        "     Why:      Asked for twice.\n"
+        "\n"
+        "     Evidence: README.md"
     ) in console.shown
+    assert "Suggestions of claude:" in console.shown
     assert (
         "Start which?\n"
         "  1) [fix] Retry the login when the token expired\n"
@@ -4884,7 +4890,7 @@ def test_flow_waits_for_the_agent_inside_one_wait() -> None:
     start = console.shown.index(wait)
     assert console.shown[start + 1] == "waited"
     assert len(world.asked) == 1
-    assert console.shown[start + 2].startswith("Suggestions of claude:")
+    assert console.shown[start + 2] == "[*] Suggestions of claude:"
 
 
 def test_flow_ends_the_wait_when_the_agent_fails() -> None:
