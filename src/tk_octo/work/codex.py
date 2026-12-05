@@ -69,10 +69,17 @@ class Codex:
                 str(answer),
                 "-C",
                 str(project.base),
-                suggest_prompt.prompt(project, context, self.task_types),
+                # "-": the prompt is on the input, since with backlogs it can
+                # outgrow the length an argument may have.
+                "-",
             ]
             try:
-                run(command, timeout=self.timeout, cwd=project.base)
+                run(
+                    command,
+                    timeout=self.timeout,
+                    cwd=project.base,
+                    given=suggest_prompt.prompt(project, context, self.task_types),
+                )
             except CommandFailed as failed:
                 if failed.code == INTERRUPTED:
                     raise Cancelled from None

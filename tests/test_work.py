@@ -1755,7 +1755,7 @@ def test_claude_is_told_the_tasks_and_commits_but_not_who_owns_them(
 
     Claude(TASK_TYPES).suggest(project, SuggestionContext(tasks, commits))
 
-    told = sandbox.calls()[0][2]
+    [told] = sandbox.inputs()
     assert "feat/a (completed): Add the export" in told
     assert "fix/b (started): Fix the import" in told
     assert "abc1234 feat: add the export" in told
@@ -1774,10 +1774,36 @@ def test_claude_is_told_the_backlog_of_the_project(
         project, SuggestionContext(backlogs={project.base: backlog})
     )
 
-    told = sandbox.calls()[0][2]
+    [told] = sandbox.inputs()
     assert "<source>docs/backlog.md</source>" in told
     for item in TWO_ITEMS.splitlines():
         assert item in told.splitlines()
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+def test_agent_is_told_backlogs_longer_than_an_argument_may_be(
+    sandbox: "Sandbox", tmp_path: Path, kind: str
+) -> None:
+    # Linux refuses an argument over 128 KiB; five full backlogs are more.
+    project = suggesting_project(tmp_path / "tk-octo", "a", "b", "c", "d")
+    answer = {"suggestions": [GOOD_SUGGESTION]}
+    if kind == "claude":
+        claude_answers(sandbox, answer)
+        advisor: Claude | Codex = Claude(TASK_TYPES)
+    else:
+        codex_answers(sandbox, json.dumps(answer))
+        advisor = Codex(TASK_TYPES)
+    line = "- " + "x" * 1021 + "\n"
+    full = Backlog("docs/backlog.md", line * 32)
+    backlogs = {base: full for base in project.bases}
+
+    found = advisor.suggest(project, SuggestionContext(backlogs=backlogs))
+
+    assert [one.name for one in found] == ["login-retry"]
+    [call] = sandbox.calls()
+    assert max(len(argument.encode()) for argument in call) < 128 * 1024
+    [told] = sandbox.inputs()
+    assert told.count(line) == 32 * 5
 
 
 def test_claude_suggestions_that_are_not_whole_are_left_out(
@@ -1940,7 +1966,8 @@ def test_codex_suggests_reading_only_in_the_base_worktree(
     assert call[call.index("--sandbox") + 1] == "read-only"
     assert "--ephemeral" in call
     assert call[call.index("-C") + 1] == str(project.base)
-    told = call[-1]
+    assert call[-1] == "-"
+    [told] = sandbox.inputs()
     assert "feat/a (started): Add the export" in told
     assert str(project.bases[1]) in told
     assert OWNER not in told
@@ -1958,7 +1985,7 @@ def test_codex_is_told_the_backlog_of_the_project(
         project, SuggestionContext(backlogs={project.base: backlog})
     )
 
-    told = sandbox.calls()[0][-1]
+    [told] = sandbox.inputs()
     assert "<source>docs/backlog.md</source>" in told
     for item in TWO_ITEMS.splitlines():
         assert item in told.splitlines()
