@@ -11,6 +11,10 @@ from tk_octo.work.flow import Cancelled, Project, Suggestion, TaskRecord
 
 # The tools Claude may use while it suggests: they read files and change none.
 READ_ONLY_TOOLS = "Read,Grep,Glob"
+# Hooks of the user and the project run commands of their own, which could
+# change files while Claude only suggests. Managed hooks are left to the
+# organization that set them.
+NO_HOOKS = json.dumps({"disableAllHooks": True})
 
 
 class Claude:
@@ -38,7 +42,8 @@ class Claude:
         """Ask Claude what to start next in ``project``, reading only.
 
         Claude runs in the base worktree of the first repository, may read the
-        others, and has only tools that read. Raises ``Cancelled`` on Ctrl+C,
+        others, and has only built-in tools that read: no hooks of the user or
+        the project and no MCP server run. Raises ``Cancelled`` on Ctrl+C,
         and ``Failed`` when Claude gives no suggestion that can be used.
         """
         command = [
@@ -49,8 +54,12 @@ class Claude:
             "json",
             "--json-schema",
             json.dumps(suggest_prompt.schema(self.task_types)),
+            "--settings",
+            NO_HOOKS,
             "--tools",
             READ_ONLY_TOOLS,
+            # Without --mcp-config this starts no MCP server, whose tools could write.
+            "--strict-mcp-config",
             "--no-session-persistence",
         ]
         for base in project.bases[1:]:

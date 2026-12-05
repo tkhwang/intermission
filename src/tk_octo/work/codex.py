@@ -40,12 +40,24 @@ class Codex:
         of a temporary folder, removed whatever happens. Raises ``Cancelled`` on
         Ctrl+C, and ``Failed`` when Codex gives no suggestion that can be used.
         """
-        with tempfile.TemporaryDirectory(prefix="tk-octo-codex-") as folder:
-            schema = Path(folder) / "schema.json"
-            answer = Path(folder) / "answer.json"
-            schema.write_text(
-                json.dumps(suggest_prompt.schema(self.task_types)), encoding="utf-8"
-            )
+        try:
+            folder = tempfile.TemporaryDirectory(prefix="tk-octo-codex-")
+        except OSError as error:
+            raise CommandFailed(
+                f"codex: no temporary folder for its answer: {error.strerror}"
+            ) from None
+        with folder as path:
+            schema = Path(path) / "schema.json"
+            answer = Path(path) / "answer.json"
+            try:
+                schema.write_text(
+                    json.dumps(suggest_prompt.schema(self.task_types)),
+                    encoding="utf-8",
+                )
+            except OSError as error:
+                raise CommandFailed(
+                    f"codex: its schema cannot be written: {error.strerror}"
+                ) from None
             command = [
                 "codex",
                 "exec",

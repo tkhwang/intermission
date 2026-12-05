@@ -12,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import warnings
@@ -1347,6 +1348,11 @@ def test_claude_suggests_reading_only_in_the_base_worktree(
     assert call[:2] == ["claude", "-p"]
     assert call[call.index("--output-format") + 1] == "json"
     assert call[call.index("--tools") + 1] == "Read,Grep,Glob"
+    # Hooks of the user and the project could change files; MCP servers could
+    # bring tools that write. Neither runs while Claude only suggests.
+    assert json.loads(call[call.index("--settings") + 1]) == {"disableAllHooks": True}
+    assert "--strict-mcp-config" in call
+    assert "--mcp-config" not in call
     assert "--no-session-persistence" in call
     assert "--add-dir" not in call
     schema = json.loads(call[call.index("--json-schema") + 1])
@@ -1652,6 +1658,20 @@ def test_codex_that_ctrl_c_stops_is_cancelled_and_leaves_no_file(
     assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
 
 
+def test_codex_without_a_temporary_folder_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    codex_answers(sandbox, "{}")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+
+    with pytest.raises(Failed) as failed:
+        Codex(TASK_TYPES).suggest(project, [], {})
+
+    assert str(failed.value).startswith("codex: no temporary folder for its answer: ")
+    assert sandbox.calls() == []
+
+
 def test_codex_is_unavailable_when_it_is_not_installed(sandbox: "Sandbox") -> None:
     assert Codex(TASK_TYPES).unavailable() == (
         "codex is not installed: suggesting work needs the codex command."
@@ -1873,6 +1893,9 @@ class FakeWorkbranch:
 
     def parent_branch(self, project: Project) -> str | None:
         return parent_branch(project)
+
+    def branch_name(self, project: Project, name: str, task_type: str | None) -> str:
+        return new_branch(project, name, task_type).name
 
     def name_branch(self, project: Project, name: str, task_type: str | None) -> Branch:
         branch = new_branch(project, name, task_type)
@@ -3183,6 +3206,25 @@ def test_workbranch_new_branch_that_is_free_is_named(tmp_path: Path) -> None:
     )
 
 
+def test_workbranch_branch_name_of_a_taken_branch_is_still_given(
+    tmp_path: Path,
+) -> None:
+    taken = (Branch("feat/login", tmp_path / "feat-login"),)
+    project = Project("shop", tmp_path, tmp_path / "_base" / "api", taken, ("main",))
+    (tmp_path / "feat-login").mkdir()
+
+    assert Workbranch().branch_name(project, "login", "feat") == "feat/login"
+    feature = replace(project, base_branches=("feat/x",))
+    assert Workbranch().branch_name(feature, "login", "fix") == "feat/x-login"
+
+
+def test_workbranch_branch_name_that_cannot_be_used_is_a_reason(tmp_path: Path) -> None:
+    project = Project("shop", tmp_path, tmp_path / "_base" / "api", (), ("main",))
+
+    with pytest.raises(Failed):
+        Workbranch().branch_name(project, "login", "magic")
+
+
 def workbranch_adds(
     sandbox: "Sandbox", root: Path, task: tuple[str, str], base: str
 ) -> None:
@@ -3899,6 +3941,22 @@ def test_flow_leaves_out_suggestions_on_branches_that_have_a_task() -> None:
     assert "Start which?\n  1) [feat] Export the tasks as CSV" in console.shown
     export = ("add", "tk-octo", "feat/export", str(ROOT / "feat-export"))
     assert world.calls[0] == export
+
+
+def test_flow_leaves_out_a_suggestion_whose_branch_has_a_task_and_a_folder() -> None:
+    # A branch that has a task has its task folder too, so its name is taken.
+    project = replace(PROJECT, branches=(*PROJECT.branches, SUGGESTED))
+    world = suggesting_world(project=project, tasks={SUGGESTED.name: "completed"})
+
+    console = world.flow("", *SUGGEST, "1", "")
+
+    assert "Start which?\n  1) [feat] Export the tasks as CSV" in console.shown
+    assert world.calls[0] == (
+        "add",
+        "tk-octo",
+        "feat/export",
+        str(ROOT / "feat-export"),
+    )
 
 
 def test_flow_with_only_suggestions_that_have_a_task_changes_nothing() -> None:

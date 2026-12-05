@@ -57,7 +57,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 1. **agent**: `Agents:` 에서 고른다. 그 agent 가 제안도 하고 고른 일도 맡으며, agent 를 다시 묻지 않는다. 제안할 수 없는 agent 는 이유를 보이고 다시 묻는다: 설치되지 않은 agent (`<agent> is not installed: …`) 와 grok (`grok cannot suggest tasks yet: choose claude or codex.`). grok 의 headless 출력과 읽기 전용 강제를 확인하지 못해서다. "직접 쓰기" 에서 grok 은 그대로 쓸 수 있다.
 2. **맥락**: project 의 새 branch 를 tk-octo 가 만들 수 없으면 (repo 마다 base 가 다름) agent 를 부르기 전에 이유를 보이고 멈춘다. 그 project 의 Task (branch, 할 일, 상태) 와 repo 마다 최근 commit 20개 (`git log --oneline`) 를 읽는다. owner email 은 agent 에 넘기지 않는다.
 3. **제안**: `Asking <agent> what to start next in <project>. This can take a few minutes; Ctrl+C cancels.` 를 보이고, agent 를 첫 repo 의 base worktree 에서 headless 로 한 번 실행한다 (아래 표). 300초까지 기다린다. agent 에는 할 일 3–5개를 요청하고, 답은 JSON Schema 로 강제한다: 제안마다 `title`, `type` (task type 가운데 하나), `name` (`[A-Za-z0-9._-]`), `why`, `evidence` (읽은 파일 경로) 가 모두 있어야 하고 다른 속성은 없으며, 제안은 1–5개다. tk-octo 도 답을 다시 검사해 빈 글, 모르는 type, 쓸 수 없는 이름, 빠진 필드가 있는 제안은 버리고 앞의 5개까지만 쓴다.
-4. **거르기**: 제안의 type 과 이름이 정하는 branch 가 이미 Task (started 또는 completed) 를 가진 branch 면 그 제안을 뺀다. 이름으로 branch 를 정할 수 없는 제안 (이미 있는 branch·폴더 등) 은 남기고, 고른 뒤 5번에서 이름을 다시 묻는다. 남은 제안이 없으면 `<agent> suggested only work on branches that have a task: write what to do instead.` 를 보이고 멈춘다.
+4. **거르기**: 제안의 type 과 이름이 정하는 branch 가 이미 Task (started 또는 completed) 를 가진 branch 면 그 제안을 뺀다. Task 가 있는 branch 는 폴더도 있으므로, branch·폴더가 이미 있는지와 상관없이 이름으로 본다. Task 는 없지만 branch·폴더가 이미 있는 제안은 남기고, 고른 뒤 5번에서 이름을 다시 묻는다. 남은 제안이 없으면 `<agent> suggested only work on branches that have a task: write what to do instead.` 를 보이고 멈춘다.
 5. **고르기**: `Suggestions of <agent>:` 아래 제안마다 `[<type>] <title>`, `  Why: <why>`, `  Evidence: <파일들>` 을 보이고, `Start which?` 에서 하나를 고른다. branch 목록은 건너뛰고 언제나 새 branch 다. 제안의 type 과 이름으로 위 "새 branch" 절의 규칙대로 branch 를 정한다 (feature base 에서는 type 을 쓰지 않는다). 그 이름을 쓸 수 없으면 그 절의 이유를 보이고 이름을 묻는다.
 6. **summary**: 위 일곱 줄에 두 줄을 더한다. `Request:` 는 제안의 `title` 이다. 확인 화면과 agent 에 보내는 message 가 같다.
 
@@ -70,8 +70,8 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 | agent | 실행 | 읽기 전용 | 답 |
 |---|---|---|---|
-| claude | `claude -p <prompt> --output-format json --json-schema <schema> --tools Read,Grep,Glob --no-session-persistence`, 다른 repo 마다 `--add-dir <base>` | 읽는 tool 만 준다 | stdout JSON 의 `structured_output`. `is_error` 면 `result` 를 이유로, `structured_output` 이 없으면 (거절, schema 를 못 지킴) 이유 |
-| codex | `codex exec --sandbox read-only --ephemeral --output-schema <파일> -o <파일> -C <base> <prompt>` | read-only sandbox | `-o` 파일의 JSON. schema 와 답 파일은 임시 폴더에 두고 성공·실패·Ctrl+C 어느 경우에도 지운다 |
+| claude | `claude -p <prompt> --output-format json --json-schema <schema> --settings '{"disableAllHooks":true}' --tools Read,Grep,Glob --strict-mcp-config --no-session-persistence`, 다른 repo 마다 `--add-dir <base>` | 읽는 built-in tool 만 준다. 사용자·project 의 hook 과 MCP 서버는 띄우지 않는다 (조직의 managed hook 은 그 설정을 따른다) | stdout JSON 의 `structured_output`. `is_error` 면 `result` 를 이유로, `structured_output` 이 없으면 (거절, schema 를 못 지킴) 이유 |
+| codex | `codex exec --sandbox read-only --ephemeral --output-schema <파일> -o <파일> -C <base> <prompt>` | read-only sandbox | `-o` 파일의 JSON. schema 와 답 파일은 임시 폴더에 두고 성공·실패·Ctrl+C 어느 경우에도 지운다. 임시 폴더나 schema 파일을 만들 수 없으면 codex 를 실행하지 않고 이유 한 줄 |
 
 - 확인한 버전: claude 2.1.336, codex 0.172.0.
 - agent 가 없거나, exit 0 이 아니거나, 시간이 지나거나, 답이 JSON 이 아니거나 모양이 다르거나, 쓸 수 있는 제안이 없으면 `<agent>: <이유>` 한 줄을 보이고 멈춘다. 기다리는 동안 Ctrl+C 는 agent 를 멈추고 `Cancelled.` 를 보인다. 어느 경우든 작업 트리, DB, tab 은 바뀌지 않는다.

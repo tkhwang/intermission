@@ -55,7 +55,7 @@ octo 는 이미 coding agent (claude, codex, grok) 를 띄우고 Task 기록을 
 - R8 (MUST) 제안 목록은 제안마다 할 일, type, 이유, 근거 파일을 보이고, 사용자는 하나를 고르거나 취소한다. — acceptance: 목록에서 고르면 다음 단계로 가고, Esc·Ctrl+C·입력 끝은 `Cancelled.` 를 보이고 아무것도 바꾸지 않는다.
 - R9 (MUST) 고른 제안은 언제나 새 branch 로 시작한다. branch 목록은 건너뛰고, 제안의 type 과 이름으로 새 branch 를 정한다 (project 의 base 가 feature branch 면 type 은 쓰지 않는다). 그 이름을 쓸 수 없으면 (형식, 이미 있는 branch·폴더·Task) 지금처럼 이유를 보이고 이름을 다시 묻는다. — acceptance: 제안을 고른 뒤 branch 목록 없이 summary 의 `Branch:` 가 제안의 이름으로 정한 새 branch (`(new)`) 이고, 쓸 수 없는 이름이면 이유와 함께 이름을 다시 묻는다.
 - R10 (MUST) 제안에서 시작한 일의 summary 는 제안의 할 일을 `Request:` 로 쓰고, 이유 (`Why:`) 와 근거 파일 (`Evidence:`) 줄을 더한다. 확인 화면과 agent 에 보내는 첫 message 가 같다. — acceptance: 확인 화면의 summary 와 agent 가 받은 message 가 글자까지 같고 `Why:`, `Evidence:` 줄을 담는다.
-- R11 (MUST) agent 가 설치되어 있지 않거나, 실패하거나, 시간이 지나거나, 맞는 제안이 하나도 남지 않으면 이유 한 줄을 보이고 아무것도 바꾸지 않은 채 message 창으로 돌아온다. — acceptance: 각 경우 이유 한 줄이 보이고 traceback 이 없으며, 작업 트리·octo DB·Herdr tab 이 바뀌지 않는다.
+- R11 (MUST) 고른 agent 가 설치되어 있지 않으면 이유 한 줄을 보이고 agent 를 다시 묻는다 (R3 의 grok 거절과 같고, Esc·Ctrl+C·입력 끝은 `Cancelled.`). agent 가 실패하거나, 시간이 지나거나, 맞는 제안이 하나도 남지 않으면 이유 한 줄을 보이고 아무것도 바꾸지 않은 채 message 창으로 돌아온다. — acceptance: 각 경우 이유 한 줄이 보이고 traceback 이 없으며, 작업 트리·octo DB·Herdr tab 이 바뀌지 않는다. 설치되지 않은 agent 를 고르면 agent 고르기가 다시 나온다.
 
 ## Open questions
 _None._
@@ -81,6 +81,7 @@ _None._
 - 2026-12-05 · Q5 겹치는 제안의 판정 → 두 층: branch 가 기존 Task 와 같으면 octo 가 목록에서 뺀다 (보장), 비슷한 일을 피하는 것은 Task 기록을 넘겨 agent 에 맡긴다 (최선) · "같은 일" 은 LLM 판단이라 보장·테스트할 수 없고, branch 겹침은 어차피 시작할 수 없다
 - 2026-12-05 · Q6 명령 뒤에 쓴 할 일 → "직접 쓰기" 로 보고 고르기를 건너뛴다 · 지금 사용법과 README 예시가 그대로 유지된다
 - 2026-12-05 · (분류) 제안 개수와 실행 시간 제한 → 구현 세부로 plan 에서 정한다
+- 2026-12-05 · (PR #7 리뷰) 설치되지 않은 agent → 이유를 보이고 agent 를 다시 묻는다 · 다른 agent 로 바로 이어 갈 수 있고 grok 거절과 같은 방식이다. spec 과 구현이 이미 그렇다
 
 ## Outcome
 - 2026-12-05 · Go with follow-ups
@@ -99,7 +100,6 @@ _None._
 - 구조: `src/tk_octo/work/` 를 파일 하나에 class 하나로 나눔 (`flow/` 패키지, `herdr_terminal.py`), 새 `suggest_prompt.py`, `claude.py`, `codex.py`, `advisor_set.py`. 규칙은 `docs/specs/core/project.md` 의 코드 배치.
 - 검증: run 2026-12-05 19:16 · stale no · audit self. ty, ruff, ruff format, uv lock --check, uv build 통과, pytest 422 (macOS, Linux). tasks 11/11 · R-ids 11/11 · tests 41 sound · Quality bar 17/17 met.
 - note:
-  - 설치되지 않은 agent 는 바로 돌아가지 않고 agent 를 다시 묻는다 (plan 결정; Esc 로 돌아감).
   - repo 마다 base 가 다른 project 에서 제안받기가 agent 호출 전에 멈추는 것은 제안받기 길의 test 가 없다 (직접 쓰기 길에는 있음).
   - e2e test 는 plan 의 `tests/test_cli.py` 대신 `tests/test_work.py` 에 있다.
   - Linux test 는 config 명령에 git 설치와 `.git` 을 뺀 복사본을 더해 돌렸다.

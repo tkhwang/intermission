@@ -304,13 +304,15 @@ def _has_a_task(
 ) -> bool:
     """Tell whether the branch ``suggestion`` names already has a task.
 
-    A name that gives no branch here is kept: it is asked again once chosen.
+    A branch with a task has its folder too, so the name is looked at whether
+    or not it is taken. A name that gives no branch is kept: it is asked again
+    once chosen.
     """
     try:
-        branch = projects.name_branch(project, suggestion.name, suggestion.kind)
+        name = projects.branch_name(project, suggestion.name, suggestion.kind)
     except Failed:
         return False
-    return branch.name in statuses
+    return name in statuses
 
 
 def _plan(

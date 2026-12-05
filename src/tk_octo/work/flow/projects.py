@@ -42,6 +42,13 @@ class Projects(Protocol):
         """
         ...
 
+    def branch_name(self, project: Project, name: str, task_type: str | None) -> str:
+        """Return the name of the branch that ``name`` gives, taken or not.
+
+        Raises ``Failed`` when the name or the type cannot be used.
+        """
+        ...
+
     def name_branch(self, project: Project, name: str, task_type: str | None) -> Branch:
         """Return the new branch and task folder that ``name`` gives.
 
