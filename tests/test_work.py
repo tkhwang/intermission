@@ -1519,16 +1519,25 @@ def test_flow_lists_every_space_and_marks_those_outside_a_project() -> None:
     assert console.shown[0] == ("Spaces:\n  1) [tk-octo] octo\n  2) [-] notes")
 
 
-def test_flow_names_a_space_in_a_task_folder_by_its_branch() -> None:
+def test_flow_names_each_space_by_its_repo_and_its_own_name() -> None:
+    # Two spaces work in the task folder of feat/a: each keeps its own name,
+    # and no line names a branch.
     world = World(
-        spaces_listed=(OCTO, Space("w3", "feat-a", (ROOT / "feat-a" / "src",)), NOTES)
+        spaces_listed=(
+            OCTO,
+            Space("w3", "feat-a", (ROOT / "feat-a" / "src",)),
+            Space("w4", "review", (ROOT / "feat-a",)),
+            NOTES,
+        )
     )
 
     console = world.flow("fix the login bug", "")
 
     assert console.shown[0] == (
-        "Spaces:\n  1) [tk-octo] octo\n  2) [tk-octo] feat/a\n  3) [-] notes"
+        "Spaces:\n  1) [tk-octo] octo\n  2) [tk-octo] feat-a\n"
+        "  3) [tk-octo] review\n  4) [-] notes"
     )
+    assert "feat/a" not in console.shown[0]
 
 
 def test_flow_takes_the_branch_and_the_agent_that_were_chosen() -> None:
@@ -1561,7 +1570,7 @@ def test_flow_marks_a_completed_branch_and_asks_for_another() -> None:
     console = world.flow("fix the login bug", "1", "2", "1", "1", "")
 
     assert console.shown[2] == (
-        "Branches of tk-octo:\n  1) feat/a\n  2) fix/b (task completed)\n"
+        "Branches of tk-octo (space octo):\n  1) feat/a\n  2) fix/b (task completed)\n"
         "  3) (new branch)"
     )
     assert "fix/b has a completed task: start new work on a new branch." in (
@@ -1591,21 +1600,39 @@ def test_flow_offers_a_new_branch_when_every_branch_has_a_task() -> None:
     console = world.flow("fix the login bug", "1", "3", "", "login")
 
     assert console.shown[2] == (
-        "Branches of tk-octo:\n  1) feat/a (task started)\n"
+        "Branches of tk-octo (space octo):\n  1) feat/a (task started)\n"
         "  2) fix/b (task started)\n  3) (new branch)"
     )
     assert console.answers == []
     assert world.calls == []
 
 
-def test_flow_stops_at_a_space_that_is_not_a_project() -> None:
+def test_flow_asks_again_at_a_space_that_is_not_a_project() -> None:
+    world = World()
+
+    console = world.flow("fix the login bug", "2", "1", "1", "1", "")
+
+    reason = (
+        "notes is not a workbranch project: "
+        "choose a space that works in a folder of one."
+    )
+    assert console.shown[:4] == [
+        "Spaces:\n  1) [tk-octo] octo\n  2) [-] notes",
+        "Choose [1-2]: ",
+        reason,
+        "Choose [1-2]: ",
+    ]
+    assert console.answers == []
+    assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
+
+
+def test_flow_leaving_after_a_space_that_is_not_a_project_changes_nothing() -> None:
     world = World()
 
     console = world.flow("fix the login bug", "2")
 
-    assert "2) [-] notes" in "\n".join(console.shown)
-    assert "not a workbranch project" in console.shown[-1]
-    assert "\n" not in console.shown[-1]
+    assert console.shown[-2:] == ["Choose [1-2]: ", "Cancelled."]
+    assert not any(line.startswith("Branches of") for line in console.shown)
     assert world.calls == []
 
 
@@ -2165,7 +2192,7 @@ def test_e2e_database_of_another_ontology_is_a_reason_for_completing(
     )
 
 
-def test_e2e_space_outside_every_project_is_a_reason(
+def test_e2e_space_outside_every_project_is_asked_again(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     a_space_on_a_project(sandbox, tmp_path)
@@ -2174,8 +2201,13 @@ def test_e2e_space_outside_every_project_is_a_reason(
     done = tk_octo(sandbox, "/start-task 로그인 버그\n2\n")
 
     assert_ended_cleanly(done)
-    assert "2) [-] notes" in done.stdout
-    assert "notes is not a workbranch project" in last_line(done)
+    assert "Spaces:\n  1) [tk-octo] octo\n  2) [-] notes\n" in done.stdout
+    assert (
+        "Choose [1-2]: notes is not a workbranch project: "
+        "choose a space that works in a folder of one.\n"
+        "Choose [1-2]: \nCancelled.\n"
+    ) in done.stdout
+    assert "Branches of" not in done.stdout
     assert changes(sandbox) == []
     assert sandbox.created() == []
 
