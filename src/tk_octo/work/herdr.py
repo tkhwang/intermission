@@ -10,12 +10,12 @@ import math
 import os
 import shutil
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from tk_octo.work._process import TIMEOUT, CommandFailed, reading, run, run_json
 from tk_octo.work.flow import Agent, FoundTab, Space, Tab
+from tk_octo.work.herdr_terminal import HerdrTerminal
 
 # The command line that starts each kind of coding agent. hc runs codex only
 # without its daemon, or codex's own commands run outside hc.
@@ -80,15 +80,7 @@ def _settle(terminal: str) -> Agent:
     return Agent(terminal, blocked=status == "blocked")
 
 
-@dataclass(frozen=True)
-class _Terminal:
-    """Where a terminal works now, and the state of the agent in it, if any."""
-
-    folder: Path | None
-    status: str | None
-
-
-def _look(terminal: str) -> _Terminal | None:
+def _look(terminal: str) -> HerdrTerminal | None:
     """Return how ``terminal`` is now, or None for one that is gone.
 
     Its folder is that of its program in the foreground, else the folder it
@@ -103,10 +95,10 @@ def _look(terminal: str) -> _Terminal | None:
     with reading("hc"):
         folder = (shown.get("foreground") or {}).get("cwd") or shown.get("cwd")
         status = (shown.get("status") or {}).get("state")
-    return _Terminal(Path(folder) if folder else None, status)
+    return HerdrTerminal(Path(folder) if folder else None, status)
 
 
-def _works_in(terminal: _Terminal, inside: Path) -> bool:
+def _works_in(terminal: HerdrTerminal, inside: Path) -> bool:
     """Tell whether ``terminal`` works in the folder ``inside`` or below it."""
     return terminal.folder is not None and terminal.folder.resolve().is_relative_to(
         inside

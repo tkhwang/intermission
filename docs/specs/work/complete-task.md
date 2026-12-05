@@ -45,7 +45,7 @@ message 창의 `/complete-task` 는 `/start-task` 로 시작한 Task 하나를 o
 
 ## 구조
 
-- 흐름은 `flow.py` 의 Protocol 에만 기댄다 (`docs/specs/work/start-task.md` 의 구조 절). 이 흐름이 쓰는 것: `Tasks.open_tasks`, `Tasks.complete`, `Spaces.tabs_in`, `Spaces.close_tab(tab_id)`, `Projects.project_named`, `Accounts.email`, 타입 `TaskRecord`, `FoundTab`.
+- 흐름은 `flow` 패키지의 Protocol 에만 기댄다 (`docs/specs/work/start-task.md` 의 구조 절). 이 흐름이 쓰는 것: `Tasks.open_tasks`, `Tasks.complete`, `Spaces.tabs_in`, `Spaces.close_tab(tab_id)`, `Projects.project_named`, `Accounts.email`, 타입 `TaskRecord`, `FoundTab`.
 - ontology 를 쓰는 코드는 `tasks.py` 하나다. `complete` 는 DB 가 없으면 만들지 않고 `Task '<key>' not found` 로 거절한다.
 
 ## 테스트

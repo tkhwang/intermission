@@ -1,0 +1,85 @@
+"""Codex, asked without its screen to suggest what to start next."""
+
+import json
+import shutil
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from tk_octo.work import suggest_prompt
+from tk_octo.work._process import INTERRUPTED, CommandFailed, run
+from tk_octo.work.flow import Cancelled, Project, Suggestion, TaskRecord
+
+
+class Codex:
+    """The ``codex exec`` command, run once in a read-only sandbox per question."""
+
+    def __init__(
+        self, task_types: Sequence[str], timeout: float = suggest_prompt.TIMEOUT
+    ) -> None:
+        """Ask for work of ``task_types``, waiting up to ``timeout`` seconds."""
+        self.task_types = tuple(task_types)
+        self.timeout = timeout
+
+    def unavailable(self) -> str | None:
+        """Return why Codex cannot suggest work from here, or None when it can."""
+        if shutil.which("codex") is None:
+            return "codex is not installed: suggesting work needs the codex command."
+        return None
+
+    def suggest(
+        self,
+        project: Project,
+        tasks: Sequence[TaskRecord],
+        commits: Mapping[Path, Sequence[str]],
+    ) -> list[Suggestion]:
+        """Ask Codex what to start next in ``project``, reading only.
+
+        Codex works in the base worktree of the first repository, in a sandbox
+        that writes nothing. The schema and its last message pass through files
+        of a temporary folder, removed whatever happens. Raises ``Cancelled`` on
+        Ctrl+C, and ``Failed`` when Codex gives no suggestion that can be used.
+        """
+        try:
+            folder = tempfile.TemporaryDirectory(prefix="tk-octo-codex-")
+        except OSError as error:
+            raise CommandFailed(
+                f"codex: no temporary folder for its answer: {error.strerror}"
+            ) from None
+        with folder as path:
+            schema = Path(path) / "schema.json"
+            answer = Path(path) / "answer.json"
+            try:
+                schema.write_text(
+                    json.dumps(suggest_prompt.schema(self.task_types)),
+                    encoding="utf-8",
+                )
+            except OSError as error:
+                raise CommandFailed(
+                    f"codex: its schema cannot be written: {error.strerror}"
+                ) from None
+            command = [
+                "codex",
+                "exec",
+                "--sandbox",
+                "read-only",
+                "--ephemeral",
+                "--output-schema",
+                str(schema),
+                "-o",
+                str(answer),
+                "-C",
+                str(project.base),
+                suggest_prompt.prompt(project, tasks, commits, self.task_types),
+            ]
+            try:
+                run(command, timeout=self.timeout, cwd=project.base)
+            except CommandFailed as failed:
+                if failed.code == INTERRUPTED:
+                    raise Cancelled from None
+                raise
+            try:
+                said = json.loads(answer.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise CommandFailed("codex: the answer is not JSON") from None
+        return suggest_prompt.suggestions("codex", said, self.task_types)

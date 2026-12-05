@@ -13,6 +13,7 @@ Office of the CTO: an agent for software developers.
   - Herdr.app, with its `herdr-app` and `hc` commands on your `PATH`. Run `tk-octo` in a terminal of Herdr.app.
   - [workbranch](https://github.com/tkhwang/workbranch), with your projects registered in it.
   - git, with `user.email` set in each project. It becomes the owner of the task.
+  - To have an agent suggest what to do: Claude Code (`claude`) or Codex (`codex`), signed in. Checked with claude 2.1.336 and codex 0.172.0.
 
 ## Install
 
@@ -43,6 +44,13 @@ At a terminal the window looks like Claude Code's: a framed input box with a lin
 3. Choose the agent: claude, codex or grok.
 4. Type what the agent should do, if you did not type it after the command.
 5. Read the summary and confirm it with Yes (No or Esc cancels). Nothing changes before this.
+
+When you type nothing after `/start-task`, tk-octo asks how to say what to do, after the space: write it yourself, or have an agent suggest it. To have it suggested:
+
+1. Choose the agent: claude or codex. It suggests the work and then does the one you choose. grok cannot suggest work yet; choosing it tells you why and asks again.
+2. The agent reads the project once, without changing anything: its code and documents, its recent commits and its tasks. It answers with three to five things to start, each with why and the files that show it. This can take a few minutes; Ctrl+C cancels.
+3. Choose one. It always starts on a new branch, named from the suggestion (`fix/login-retry`); if that name cannot be used, tk-octo asks for another. Work on a branch that already has a task is left out.
+4. Read the summary, now with `Why:` and `Evidence:` lines, and confirm it. The agent gets the same summary.
 
 tk-octo then creates the new branch with `workbranch add`, opens a tab in the space with the agent working in the branch's folder, records the task, and sends the summary to the agent as its first message. When the agent stops at a question while it starts, tk-octo shows its screen and presses Enter in it once you agree.
 

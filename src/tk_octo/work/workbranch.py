@@ -239,6 +239,13 @@ class Workbranch:
         """Return the feature branch new branches of ``project`` grow from."""
         return parent_branch(project)
 
+    def branch_name(self, project: Project, name: str, task_type: str | None) -> str:
+        """Return the name of the branch ``name`` gives, whether it exists or not.
+
+        Raises ``Failed`` when the name or type cannot be used.
+        """
+        return new_branch(project, name, task_type).name
+
     def name_branch(self, project: Project, name: str, task_type: str | None) -> Branch:
         """Return the new branch and task folder ``name`` gives in ``project``.
 

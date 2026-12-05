@@ -76,6 +76,18 @@ def _opened(database: Path) -> Generator[Engine]:
         raise _unusable(database, error) from error
 
 
+def _record(task: dict[str, str]) -> TaskRecord:
+    """Return a task of the database as the flows see it."""
+    return TaskRecord(
+        task["project"],
+        task["branch"],
+        task["agent"],
+        task["title"],
+        task["owner"],
+        task["status"],
+    )
+
+
 class TaskDatabase:
     """The tasks that tk-octo has started, as its database records them."""
 
@@ -99,6 +111,18 @@ class TaskDatabase:
             tasks = engine.query("Task", where={"project": project}, limit=None)
             return {task["branch"]: task["status"] for task in tasks}
 
+    def records_of(self, project: str) -> list[TaskRecord]:
+        """Return the tasks of ``project``, started and completed, by their keys.
+
+        A database that does not exist yet has no task, and is not created.
+        """
+        database = _existing()
+        if database is None:
+            return []
+        with _opened(database) as engine:
+            tasks = engine.query("Task", where={"project": project}, limit=None)
+        return [_record(task) for task in sorted(tasks, key=lambda t: t["task_id"])]
+
     def open_tasks(self) -> list[TaskRecord]:
         """Return the tasks that are started and not completed, by their keys.
 
@@ -109,16 +133,7 @@ class TaskDatabase:
             return []
         with _opened(database) as engine:
             tasks = engine.query("Task", where={"status": "started"}, limit=None)
-        return [
-            TaskRecord(
-                task["project"],
-                task["branch"],
-                task["agent"],
-                task["title"],
-                task["owner"],
-            )
-            for task in sorted(tasks, key=lambda task: task["task_id"])
-        ]
+        return [_record(task) for task in sorted(tasks, key=lambda t: t["task_id"])]
 
     def start(
         self, project: str, branch: str, agent: str, title: str, owner: str

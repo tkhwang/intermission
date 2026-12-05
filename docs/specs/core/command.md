@@ -24,7 +24,7 @@
 - prompt 에서 입력이 끝나거나 (Ctrl+D, Windows 에서는 Ctrl+Z 뒤 Enter) Ctrl+C 를 누르면 줄을 바꾸고 종료 코드 0 으로 끝난다. 오류 메시지는 내지 않는다.
 - 명령이 묻는 자리에서의 Ctrl+C 와 입력 끝은 그 명령의 취소다. 그 밖의 때에 명령을 Ctrl+C 로 끊으면 `<명령> was interrupted.` 를 보이고 prompt 로 돌아온다.
 - 입력과 출력이 모두 터미널이면 화면 (아래) 으로 묻는다. 그렇지 않으면 (pipe, 파일) 줄 단위로 묻는다: prompt 와 질문도 stdout 으로 나가고, 입력한 답은 되풀이되지 않으며, 고르기는 번호로, 확인은 `y`/`n` 으로 받는다. 이때 화면 라이브러리 (prompt_toolkit) 는 불러오지 않는다.
-- LLM 과 네트워크를 쓰지 않는다.
+- tk-octo 자체는 LLM 을 부르지 않는다. LLM 과 네트워크를 쓰는 것은 바깥 명령으로 실행하는 coding agent 뿐이다: `/start-task` 가 시작하는 agent 와, `/start-task` 의 제안받기가 headless 로 실행하는 claude·codex (`docs/specs/work/start-task.md` 의 제안받기).
 
 ## 화면
 

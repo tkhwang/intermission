@@ -1,0 +1,87 @@
+"""Claude Code, asked without its screen to suggest what to start next."""
+
+import json
+import shutil
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from tk_octo.work import suggest_prompt
+from tk_octo.work._process import INTERRUPTED, CommandFailed, run
+from tk_octo.work.flow import Cancelled, Project, Suggestion, TaskRecord
+
+# The tools Claude may use while it suggests: they read files and change none.
+READ_ONLY_TOOLS = "Read,Grep,Glob"
+# Hooks of the user and the project run commands of their own, which could
+# change files while Claude only suggests. Managed hooks are left to the
+# organization that set them.
+NO_HOOKS = json.dumps({"disableAllHooks": True})
+
+
+class Claude:
+    """The ``claude`` command, run once in print mode for each question."""
+
+    def __init__(
+        self, task_types: Sequence[str], timeout: float = suggest_prompt.TIMEOUT
+    ) -> None:
+        """Ask for work of ``task_types``, waiting up to ``timeout`` seconds."""
+        self.task_types = tuple(task_types)
+        self.timeout = timeout
+
+    def unavailable(self) -> str | None:
+        """Return why Claude cannot suggest work from here, or None when it can."""
+        if shutil.which("claude") is None:
+            return "claude is not installed: suggesting work needs the claude command."
+        return None
+
+    def suggest(
+        self,
+        project: Project,
+        tasks: Sequence[TaskRecord],
+        commits: Mapping[Path, Sequence[str]],
+    ) -> list[Suggestion]:
+        """Ask Claude what to start next in ``project``, reading only.
+
+        Claude runs in the base worktree of the first repository, may read the
+        others, and has only built-in tools that read: no hooks of the user or
+        the project and no MCP server run. Raises ``Cancelled`` on Ctrl+C,
+        and ``Failed`` when Claude gives no suggestion that can be used.
+        """
+        command = [
+            "claude",
+            "-p",
+            suggest_prompt.prompt(project, tasks, commits, self.task_types),
+            "--output-format",
+            "json",
+            "--json-schema",
+            json.dumps(suggest_prompt.schema(self.task_types)),
+            "--settings",
+            NO_HOOKS,
+            "--tools",
+            READ_ONLY_TOOLS,
+            # Without --mcp-config this starts no MCP server, whose tools could write.
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ]
+        for base in project.bases[1:]:
+            command += ["--add-dir", str(base)]
+        try:
+            printed = run(command, timeout=self.timeout, cwd=project.base)
+        except CommandFailed as failed:
+            if failed.code == INTERRUPTED:
+                raise Cancelled from None
+            raise
+        try:
+            answer = json.loads(printed)
+        except ValueError:
+            raise CommandFailed("claude: the answer is not JSON") from None
+        if not isinstance(answer, dict):
+            raise CommandFailed("claude: the answer is not what was expected")
+        if answer.get("is_error"):
+            reason = answer.get("result") or "it reports an error"
+            raise CommandFailed(f"claude: {' '.join(str(reason).split())}")
+        if "structured_output" not in answer:
+            # Claude ends without one when it declines, or cannot keep to the schema.
+            raise CommandFailed("claude: it gave no suggestions in the expected form")
+        return suggest_prompt.suggestions(
+            "claude", answer["structured_output"], self.task_types
+        )
