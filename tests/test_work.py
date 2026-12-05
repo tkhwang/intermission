@@ -16,8 +16,8 @@ import tempfile
 import threading
 import time
 import warnings
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import closing
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
@@ -44,6 +44,9 @@ from tk_octo.work.flow import (
     Suggestion,
     Tab,
     TaskRecord,
+    Teller,
+    Tone,
+    prefixed,
 )
 from tk_octo.work.git import Git
 from tk_octo.work.herdr import Herdr
@@ -78,6 +81,24 @@ class Script:
         if not self.answers:
             raise Cancelled
         return self.answers.pop(0)
+
+
+class Marking(Script):
+    """A script console that marks each message with its tone, as a screen does.
+
+    A wait is kept as the lines ``wait: <text> (<hint>)`` and ``waited``.
+    """
+
+    def tell(self, tone: Tone, text: str) -> None:
+        self.shown.append(prefixed(tone, text))
+
+    @contextmanager
+    def waiting(self, text: str, hint: str) -> Generator[None]:
+        self.shown.append(f"wait: {text} ({hint})")
+        try:
+            yield
+        finally:
+            self.shown.append("waited")
 
 
 def recorded(database: Path) -> list[dict[str, str]]:
@@ -1797,9 +1818,12 @@ class World:
         if call[0] in self.interrupting:
             raise KeyboardInterrupt
 
-    def flow(self, request: str, *answers: str) -> "Script":
-        """Run /start-task with these answers and return its console."""
-        console = Script(*answers)
+    def flow(self, request: str, *answers: str, marking: bool = False) -> "Script":
+        """Run /start-task with these answers and return its console.
+
+        With ``marking`` the console marks each message with its tone.
+        """
+        console = Marking(*answers) if marking else Script(*answers)
         start_task.run(
             request,
             console,
@@ -1811,9 +1835,12 @@ class World:
         )
         return console
 
-    def completing(self, *answers: str) -> "Script":
-        """Run /complete-task with these answers and return its console."""
-        console = Script(*answers)
+    def completing(self, *answers: str, marking: bool = False) -> "Script":
+        """Run /complete-task with these answers and return its console.
+
+        With ``marking`` the console marks each message with its tone.
+        """
+        console = Marking(*answers) if marking else Script(*answers)
         complete_task.run(
             "",
             console,
@@ -2538,7 +2565,7 @@ def test_e2e_refusing_the_summary_changes_nothing(
     assert_ended_cleanly(done)
     assert summary_of(root) in done.stdout
     # A pipe does not echo the answer, so the question stays on the same line.
-    assert last_line(done).removeprefix("Start? [Y/n] ") == "Cancelled."
+    assert last_line(done).removeprefix("Start? [Y/n] ") == "[-] Cancelled."
     assert changes(sandbox) == []
     assert sandbox.created() == []
 
@@ -2621,10 +2648,10 @@ def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
     assert_ended_cleanly(done)
     assert "Started tasks:\n  1) tk-octo:feat/a — 로그인 버그\n" in done.stdout
     assert summary + "\nComplete? [Y/n] " in done.stdout
-    assert "tk-octo runs in 1 in octo: close it yourself when you are done." in (
+    assert "[*] tk-octo runs in 1 in octo: close it yourself when you are done." in (
         done.stdout
     )
-    assert last_line(done) == "Completed Task tk-octo:feat/a."
+    assert last_line(done) == "[+] Completed Task tk-octo:feat/a."
     [task] = recorded(sandbox.database)
     assert (task["task_id"], task["status"], task["title"], task["owner"]) == (
         "tk-octo:feat/a",
@@ -2677,7 +2704,7 @@ def test_e2e_refusing_to_complete_changes_nothing(
     done = tk_octo(sandbox, "/complete-task\n1\n" + refusal)
 
     assert_ended_cleanly(done)
-    assert last_line(done).removeprefix("Complete? [Y/n] ") == "Cancelled."
+    assert last_line(done).removeprefix("Complete? [Y/n] ") == "[-] Cancelled."
     assert [task["status"] for task in recorded(sandbox.database)] == ["started"]
     assert len(changes(sandbox)) == calls
 
@@ -2690,7 +2717,7 @@ def test_e2e_complete_task_without_a_task_creates_no_database(
     done = tk_octo(sandbox, "/complete-task\n")
 
     assert_ended_cleanly(done)
-    assert done.stdout == "> No task is started.\n> \n"
+    assert done.stdout == "> [-] No task is started.\n> \n"
     assert changes(sandbox) == []
     assert not sandbox.database.exists()
 
@@ -2728,7 +2755,7 @@ def test_e2e_database_of_another_ontology_is_a_reason_for_completing(
 
     assert_ended_cleanly(done)
     assert done.stdout == (
-        f"> The database {sandbox.database} was made by another version of "
+        f"> [-] The database {sandbox.database} was made by another version of "
         "tk-octo: delete it or set TK_OCTO_DB to start a new one.\n> \n"
     )
     assert changes(sandbox) == []
@@ -2748,9 +2775,9 @@ def test_e2e_space_outside_every_project_is_asked_again(
     assert_ended_cleanly(done)
     assert "Spaces:\n  1) [tk-octo] octo\n  2) [-] notes\n" in done.stdout
     assert (
-        "Choose [1-2]: notes is not a workbranch project: "
+        "Choose [1-2]: [-] notes is not a workbranch project: "
         "choose a space that works in a folder of one.\n"
-        "Choose [1-2]: \nCancelled.\n"
+        "Choose [1-2]: \n[-] Cancelled.\n"
     ) in done.stdout
     assert "Branches of" not in done.stdout
     assert changes(sandbox) == []
@@ -3752,6 +3779,9 @@ class Typist(Screen):
     def show(self, text: str) -> None:
         self.shown.append(text)
 
+    def tell(self, tone: Tone, text: str) -> None:
+        self.shown.append(prefixed(tone, text))
+
     def ask(self, prompt: str) -> str:
         self.press()
         return super().ask(prompt)
@@ -3819,7 +3849,7 @@ def test_flow_on_a_screen_stopped_before_starting_changes_nothing(
     shown = run_on_a_screen(world, "fix the login bug", *answers)
 
     assert world.calls == []
-    assert shown[-1] == "Cancelled."
+    assert shown[-1] == "[-] Cancelled."
 
 
 # Work an agent suggests, when /start-task was given nothing to do.
@@ -4044,3 +4074,78 @@ def test_flow_with_suggestions_that_is_cancelled_changes_nothing(
 
     assert console.shown[-1] == "Cancelled."
     assert world.calls == []
+
+
+def test_a_console_that_marks_messages_is_a_teller() -> None:
+    assert isinstance(Marking(), Teller)
+    assert not isinstance(Script(), Teller)
+
+
+def test_prefixed_marks_the_first_line_and_puts_the_rest_under_it() -> None:
+    assert prefixed(Tone.INFO, "Asking.") == "[*] Asking."
+    assert prefixed(Tone.GOOD, "Started.") == "[+] Started."
+    assert prefixed(Tone.BAD, "No.\nbecause") == "[-] No.\n    because"
+
+
+def test_flow_marks_its_progress_as_information_and_the_start_as_good() -> None:
+    world = suggesting_world()
+
+    console = world.flow("", *SUGGEST, "1", "", marking=True)
+
+    assert f"[*] Creating {SUGGESTED.name} with workbranch..." in console.shown
+    assert "[*] Starting claude in octo..." in console.shown
+    assert console.shown[-1].startswith("[+] Started Task tk-octo:")
+    # The summary is not a message: its lines stay as they are.
+    assert "Action: start_task" in lines(console)
+
+
+def test_flow_marks_a_refusal_and_a_cancellation_as_bad() -> None:
+    world = World()
+
+    console = world.flow("fix the login bug", "x", "1", marking=True)
+
+    assert "[-] Type a number from 1 to 2." in console.shown
+    assert console.shown[-1] == "[-] Cancelled."
+
+
+def test_flow_marks_a_failure_as_bad() -> None:
+    world = suggesting_world(failing={"suggest"})
+
+    console = world.flow("", *SUGGEST, marking=True)
+
+    assert console.shown[-1] == "[-] claude: no answer within 300 seconds"
+
+
+def test_flow_waits_for_the_agent_inside_one_wait() -> None:
+    world = suggesting_world()
+
+    console = world.flow("", *SUGGEST, marking=True)
+
+    wait = (
+        "wait: Asking claude what to start next in tk-octo "
+        "(This can take a few minutes; Ctrl+C cancels.)"
+    )
+    start = console.shown.index(wait)
+    assert console.shown[start + 1] == "waited"
+    assert len(world.asked) == 1
+    assert console.shown[start + 2].startswith("Suggestions of claude:")
+
+
+def test_flow_ends_the_wait_when_the_agent_fails() -> None:
+    world = suggesting_world(failing={"suggest"})
+
+    console = world.flow("", *SUGGEST, marking=True)
+
+    assert console.shown[-3:-1] == [
+        "wait: Asking claude what to start next in tk-octo "
+        "(This can take a few minutes; Ctrl+C cancels.)",
+        "waited",
+    ]
+
+
+def test_complete_flow_marks_its_end_as_good() -> None:
+    world = World(open_records=[TASK_A], tabs=[AGENT_TAB])
+
+    console = world.completing("1", "", marking=True)
+
+    assert console.shown[-1] == "[+] Completed Task tk-octo:feat/a."

@@ -5,13 +5,21 @@ the way Claude Code does, without taking over the terminal: an input box one
 line high with a line of help under it, a list of the commands that takes the
 place of the help line while a ``/`` command is being typed, and the messages
 of this session on the arrow keys. What a command prints stays in the
-terminal's history above the box.
+terminal's history above the box: a message marked with its tone, the mark in
+the tone's colour, and a wait on one line that shows an hourglass turning and
+the time gone by.
 
 The box is laid out here rather than by ``PromptSession``, whose framed input
 stretches to the bottom of the terminal.
 """
 
-from collections.abc import Callable, Sequence
+import itertools
+import shutil
+import sys
+import threading
+import time
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from prompt_toolkit.application import Application, create_app_session, get_app
@@ -36,9 +44,11 @@ from prompt_toolkit.layout.processors import BeforeInput
 from prompt_toolkit.output import Output
 from prompt_toolkit.shortcuts.choice_input import ChoiceInput
 from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import Frame
 
 from tk_octo.work import Cancelled
+from tk_octo.work.flow import Tone, prefixed
 
 PROMPT = "> "
 # What Ctrl+Z types. Alone in the box, Enter takes it as the end of input, as
@@ -54,6 +64,22 @@ STYLE = Style.from_dict(
         "command.chosen.summary": "bold",
     }
 )
+# What a command prints goes to the terminal with print(), above the box, so the
+# mark of a tone is coloured with the terminal's own codes: bold, then a colour.
+TONE_COLOURS = {
+    Tone.INFO: "\x1b[1;36m",
+    Tone.GOOD: "\x1b[1;32m",
+    Tone.BAD: "\x1b[1;31m",
+}
+GREY = "\x1b[90m"
+PLAIN = "\x1b[0m"
+# Back to the start of the line, and erase it, to draw a wait again in place.
+REDRAW = "\r\x1b[2K"
+HIDE_CURSOR = "\x1b[?25l"
+SHOW_CURSOR = "\x1b[?25h"
+# The hourglass of a wait turns over at every tick, in seconds.
+HOURGLASS = ("⏳", "⌛")
+TICK = 0.5
 
 
 @dataclass(frozen=True)
@@ -107,6 +133,53 @@ class Screen:
         """Print ``text`` on lines of its own, above the input box."""
         print(text)
 
+    def tell(self, tone: Tone, text: str) -> None:
+        """Print ``text`` above the input box after the mark of ``tone``.
+
+        Only the mark, such as ``[+]``, takes the colour of the tone.
+        """
+        print(coloured(tone, prefixed(tone, text)))
+
+    @contextmanager
+    def waiting(self, text: str, hint: str) -> Generator[None]:
+        """Show ``text`` on one line, with a turning hourglass, until the block ends.
+
+        The line shows the time gone by and ``hint`` beside it, and is drawn
+        again in place at every tick. Once the block ends, even by Ctrl+C, the
+        line stays with the time it took, without the hint.
+        """
+        started = time.monotonic()
+        stop = threading.Event()
+
+        def draw(glass: str, with_hint: bool) -> None:
+            seconds = int(time.monotonic() - started)
+            line = wait_line(
+                text,
+                f"{glass} {seconds // 60}:{seconds % 60:02}",
+                hint if with_hint else "",
+                shutil.get_terminal_size().columns,
+            )
+            sys.stdout.write(REDRAW + line)
+            sys.stdout.flush()
+
+        def turn() -> None:
+            for tick in itertools.count():
+                draw(HOURGLASS[tick % len(HOURGLASS)], with_hint=True)
+                if stop.wait(TICK):
+                    return
+
+        sys.stdout.write(HIDE_CURSOR)
+        turning = threading.Thread(target=turn, daemon=True)
+        turning.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            turning.join()
+            draw(HOURGLASS[-1], with_hint=False)
+            sys.stdout.write("\n" + SHOW_CURSOR)
+            sys.stdout.flush()
+
     def ask(self, prompt: str) -> str:
         """Show the input box and return the line typed in it.
 
@@ -146,7 +219,7 @@ class Screen:
             reason = refuse(index)
             if reason is None:
                 return index
-            self.show(reason)
+            self.tell(Tone.BAD, reason)
             marked = index
 
     def confirm(self, question: str) -> bool:
@@ -168,6 +241,29 @@ class Screen:
                 ).prompt()
             except (EOFError, KeyboardInterrupt):
                 raise Cancelled from None
+
+
+def coloured(tone: Tone, marked: str) -> str:
+    """Colour the mark of ``tone`` that starts ``marked``, and nothing else."""
+    rest = marked.removeprefix(tone.prefix)
+    return f"{TONE_COLOURS[tone]}{tone.prefix}{PLAIN}{rest}"
+
+
+def wait_line(text: str, clock: str, hint: str, columns: int) -> str:
+    """The line of a wait, ``[*] text ⏳ 0:42  hint``, kept within ``columns``.
+
+    A line that wraps could not be drawn again in place, so the hint is left
+    out when it does not fit, and then the end of ``text`` gives way to ``…``.
+    """
+    mark = Tone.INFO.prefix
+    room = max(columns - 1, 0)
+    if hint and get_cwidth(f"{mark} {text} {clock}  {hint}") > room:
+        hint = ""
+    fixed = get_cwidth(f"{mark}  {clock}")
+    while text and get_cwidth(text) + fixed > room:
+        text = text[:-2] + "…" if len(text) > 1 else ""
+    line = coloured(Tone.INFO, f"{mark} {text} {clock}")
+    return f"{line}  {GREY}{hint}{PLAIN}" if hint else line
 
 
 def _choice_keys() -> KeyBindings:

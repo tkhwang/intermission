@@ -27,6 +27,8 @@ from tk_octo.work.flow.suggestion import Suggestion
 from tk_octo.work.flow.tab import Tab
 from tk_octo.work.flow.task_record import TaskRecord
 from tk_octo.work.flow.tasks import Tasks
+from tk_octo.work.flow.teller import Teller, Tone, prefixed
+from tk_octo.work.flow.telling import bad, good, info, tell, waiting
 
 __all__ = [
     "Accounts",
@@ -46,6 +48,14 @@ __all__ = [
     "Tab",
     "TaskRecord",
     "Tasks",
+    "Teller",
+    "Tone",
+    "bad",
     "choose",
     "confirm",
+    "good",
+    "info",
+    "prefixed",
+    "tell",
+    "waiting",
 ]

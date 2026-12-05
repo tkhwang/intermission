@@ -6,16 +6,19 @@ returns and what the window then runs, not the bytes it draws, as the
 prompt_toolkit documentation advises.
 """
 
+import os
+import time
 from collections.abc import Iterator
 
 import pytest
 from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.utils import get_cwidth
 
-from tk_octo import cli
-from tk_octo.tui import PROMPT, Entry, Screen, matches
+from tk_octo import cli, tui
+from tk_octo.tui import PROMPT, Entry, Screen, coloured, matches
 from tk_octo.work import Cancelled
-from tk_octo.work.flow import Chooser
+from tk_octo.work.flow import Chooser, Teller, Tone
 
 UP = "\x1b[A"
 DOWN = "\x1b[B"
@@ -216,7 +219,7 @@ def test_the_window_ends_on_ctrl_d(
     cli.message_window(screen)
 
     [hint] = capsys.readouterr().out.splitlines()
-    assert hint.startswith('"hello" is not a command.')
+    assert hint.startswith(coloured(Tone.BAD, '[-] "hello" is not a command.'))
 
 
 def never(index: int) -> str | None:
@@ -273,7 +276,9 @@ def test_refused_choice_shows_the_reason_and_asks_again(
 
     assert screen.choose("Spaces:", SPACES, first_is_taken) == 1
     assert asked == [0, 1]
-    assert capsys.readouterr().out == "tk-octo · feat-login already has a task.\n"
+    assert capsys.readouterr().out == (
+        coloured(Tone.BAD, "[-] tk-octo · feat-login already has a task.") + "\n"
+    )
 
 
 def test_asking_again_keeps_the_refused_option_marked(
@@ -400,3 +405,79 @@ def test_blank_messages_are_left_out_of_the_session_history(
     keys.send_text(UP + ENTER)
 
     assert screen.ask(PROMPT) == "hello"
+
+
+def test_a_message_is_printed_with_only_its_mark_coloured(
+    screen: Screen, capsys: pytest.CaptureFixture[str]
+) -> None:
+    screen.tell(Tone.GOOD, "Started.\nin octo")
+    screen.tell(Tone.INFO, "Asking.")
+    screen.tell(Tone.BAD, "Cancelled.")
+
+    assert capsys.readouterr().out == (
+        "\x1b[1;32m[+]\x1b[0m Started.\n    in octo\n"
+        "\x1b[1;36m[*]\x1b[0m Asking.\n"
+        "\x1b[1;31m[-]\x1b[0m Cancelled.\n"
+    )
+
+
+def test_a_screen_is_a_teller(screen: Screen) -> None:
+    assert isinstance(screen, Teller)
+
+
+def test_a_wait_turns_the_hourglass_on_one_line_then_keeps_the_time(
+    screen: Screen,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tui, "TICK", 0.01)
+    monkeypatch.setattr(
+        tui.shutil, "get_terminal_size", lambda: os.terminal_size((80, 24))
+    )
+
+    with screen.waiting("Asking claude", "Ctrl+C cancels."):
+        time.sleep(0.1)
+
+    out = capsys.readouterr().out
+    assert out.startswith(tui.HIDE_CURSOR + tui.REDRAW)
+    assert out.endswith("\n" + tui.SHOW_CURSOR)
+    frames = out.removesuffix("\n" + tui.SHOW_CURSOR).split(tui.REDRAW)[1:]
+    assert len(frames) > 2
+    # The hourglass turns over from one tick to the next, the hint beside it.
+    assert "⏳ 0:00" in frames[0]
+    assert "⌛ 0:00" in frames[1]
+    assert all("Ctrl+C cancels." in frame for frame in frames[:-1])
+    # The line that stays has the time it took, without the hint, and no newline
+    # inside: every frame is drawn on one line.
+    assert frames[-1] == tui.wait_line("Asking claude", "⌛ 0:00", "", 80)
+    assert all("\n" not in frame for frame in frames)
+
+
+def test_a_wait_stopped_by_ctrl_c_still_leaves_its_line(
+    screen: Screen,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tui, "TICK", 0.01)
+
+    with pytest.raises(KeyboardInterrupt), screen.waiting("Asking claude", "hint"):
+        raise KeyboardInterrupt
+
+    out = capsys.readouterr().out
+    assert out.endswith("\n" + tui.SHOW_CURSOR)
+    assert "Asking claude ⌛ 0:00" in out.split(tui.REDRAW)[-1]
+
+
+def test_the_line_of_a_wait_fits_the_terminal() -> None:
+    wide = tui.wait_line("Asking claude", "⏳ 0:42", "Ctrl+C cancels.", 80)
+    no_hint = tui.wait_line("Asking claude", "⏳ 0:42", "Ctrl+C cancels.", 30)
+    cut = tui.wait_line("Asking claude what to start next", "⏳ 0:42", "hint", 24)
+
+    assert wide == (
+        coloured(Tone.INFO, "[*] Asking claude ⏳ 0:42")
+        + "  \x1b[90mCtrl+C cancels.\x1b[0m"
+    )
+    assert no_hint == coloured(Tone.INFO, "[*] Asking claude ⏳ 0:42")
+    assert cut.endswith("… ⏳ 0:42")
+    plain = cut.replace("\x1b[1;36m", "").replace("\x1b[0m", "")
+    assert get_cwidth(plain) <= 23

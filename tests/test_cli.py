@@ -24,6 +24,7 @@ import pytest
 
 import tk_octo
 from tk_octo import cli
+from tk_octo.work.flow import Teller, Tone
 
 if TYPE_CHECKING:
     from tests.conftest import Sandbox
@@ -450,6 +451,8 @@ def test_piped_input_keeps_the_screen_library_unloaded() -> None:
 
     hint, end = answers(result.stdout)
     assert_is_a_hint(hint, "hello")
+    # Lines mark the hint as a refusal, without the colour of a screen.
+    assert hint.startswith('[-] "hello"')
     assert end == "\n"
     assert result.stderr == "False\n"
     assert result.returncode == 0
@@ -489,3 +492,29 @@ def test_ctrl_c_between_two_steps_of_a_command_returns_to_the_window(
     assert "/start-task" in said
     assert "interrupted" in said
     assert_is_a_hint(hint + "\n", "hello")
+
+
+def test_lines_mark_each_message_with_its_tone_without_colour(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    terminal = cli.Terminal()
+
+    terminal.tell(Tone.INFO, "Creating feat/a with workbranch...")
+    terminal.tell(Tone.GOOD, "Started Task tk-octo:feat/a.")
+    terminal.tell(Tone.BAD, "Cancelled.")
+
+    assert isinstance(terminal, Teller)
+    assert capsys.readouterr().out == (
+        "[*] Creating feat/a with workbranch...\n"
+        "[+] Started Task tk-octo:feat/a.\n"
+        "[-] Cancelled.\n"
+    )
+
+
+def test_lines_show_a_wait_once_as_information(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with cli.Terminal().waiting("Asking claude", "Ctrl+C cancels."):
+        print("answered")
+
+    assert capsys.readouterr().out == "[*] Asking claude. Ctrl+C cancels.\nanswered\n"

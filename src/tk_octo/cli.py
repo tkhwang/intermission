@@ -4,11 +4,12 @@ import argparse
 import contextlib
 import importlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 
 from tk_octo import __version__
 from tk_octo.work import Cancelled, Console, run_complete_task, run_start_task
+from tk_octo.work.flow import Tone, bad, prefixed
 
 PROMPT = "> "
 
@@ -96,6 +97,16 @@ class Terminal:
         """Print ``text`` on lines of its own."""
         print(text)
 
+    def tell(self, tone: Tone, text: str) -> None:
+        """Print ``text`` after the mark of ``tone``, such as ``[*]``."""
+        print(prefixed(tone, text))
+
+    @contextlib.contextmanager
+    def waiting(self, text: str, hint: str) -> Generator[None]:
+        """Print ``text`` and ``hint`` once, as information: lines do not move."""
+        self.tell(Tone.INFO, f"{text}. {hint}" if hint else text)
+        yield
+
     def ask(self, prompt: str) -> str:
         """Show ``prompt`` and return the line typed after it.
 
@@ -134,11 +145,11 @@ def message_window(console: Console) -> None:
                 # A command takes Ctrl+C at one of its questions as a cancellation,
                 # and Ctrl+C during an outside command as a failure of that command.
                 # This is Ctrl+C at any other moment.
-                console.show(f"{name} was interrupted.")
+                bad(console, f"{name} was interrupted.")
         elif name.startswith("/"):
-            console.show(f'Unknown command "{name}". {USAGE}')
+            bad(console, f'Unknown command "{name}". {USAGE}')
         else:
-            console.show(f'"{message}" is not a command. {USAGE}')
+            bad(console, f'"{message}" is not a command. {USAGE}')
 
 
 def main(argv: Sequence[str] | None = None) -> int:

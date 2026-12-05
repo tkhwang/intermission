@@ -24,8 +24,12 @@ from tk_octo.work.flow import (
     Suggestion,
     Tab,
     Tasks,
+    bad,
     choose,
     confirm,
+    good,
+    info,
+    waiting,
 )
 
 # How many recent commits of each repository an agent is shown to suggest work.
@@ -101,7 +105,7 @@ def _ask_new_branch(
             if (answer or "feat") in types:
                 task_type = answer or "feat"
             else:
-                console.show(f'"{answer}" is not a task type.')
+                bad(console, f'"{answer}" is not a task type.')
     first = suggested.name if suggested is not None else None
     while True:
         if first is not None:
@@ -113,15 +117,15 @@ def _ask_new_branch(
         try:
             branch = projects.name_branch(project, name.strip(), task_type)
         except Failed as failed:
-            console.show(str(failed))
+            bad(console, str(failed))
             continue
         if branch.name in tasked:
-            console.show(f"{branch.name} already has a task: choose another name.")
+            bad(console, f"{branch.name} already has a task: choose another name.")
             continue
         problem = accounts.branch_problem(project, branch.name)
         if problem is None:
             return branch
-        console.show(problem)
+        bad(console, problem)
 
 
 def _space_label(space: Space, project: Project | None) -> str:
@@ -280,11 +284,12 @@ def _suggest(
     commits = {
         base: accounts.recent_commits(base, RECENT_COMMITS) for base in project.bases
     }
-    console.show(
-        f"Asking {agent} what to start next in {project.name}. "
-        "This can take a few minutes; Ctrl+C cancels."
-    )
-    found = advisors.suggest(agent, project, records, commits)
+    with waiting(
+        console,
+        f"Asking {agent} what to start next in {project.name}",
+        "This can take a few minutes; Ctrl+C cancels.",
+    ):
+        found = advisors.suggest(agent, project, records, commits)
     left = [one for one in found if not _has_a_task(one, project, projects, statuses)]
     if not left:
         raise Failed(
@@ -382,7 +387,7 @@ def _send_summary(start: Start, agent: Agent, console: Console, spaces: Spaces) 
     """
     try:
         while agent.blocked:
-            console.show(f"{agent.name} asks before it takes a message:")
+            info(console, f"{agent.name} asks before it takes a message:")
             screen = spaces.read(agent)
             console.show(screen)
             if not confirm(console, "Press Enter for it?"):
@@ -390,7 +395,7 @@ def _send_summary(start: Start, agent: Agent, console: Console, spaces: Spaces) 
             # The question may have changed while the user read it, and Enter
             # must answer only the question the user saw.
             if spaces.read(agent) != screen:
-                console.show(f"{agent.name} shows something else now.")
+                info(console, f"{agent.name} shows something else now.")
                 continue
             spaces.press_enter(agent)
             agent = spaces.wait(agent)
@@ -401,7 +406,7 @@ def _send_summary(start: Start, agent: Agent, console: Console, spaces: Spaces) 
         reason = str(failed)
     else:
         return
-    console.show(f"The summary was not sent to {agent.name}: {reason}")
+    bad(console, f"The summary was not sent to {agent.name}: {reason}")
     console.show(start.summary)
 
 
@@ -453,34 +458,34 @@ def run(
     try:
         start = _plan(request, console, spaces, projects, accounts, tasks, advisors)
     except Cancelled:
-        console.show("Cancelled.")
+        bad(console, "Cancelled.")
         return
     except Failed as failed:
-        console.show(str(failed))
+        bad(console, str(failed))
         return
     if start.new:
-        console.show(f"Creating {start.branch.name} with workbranch...")
+        info(console, f"Creating {start.branch.name} with workbranch...")
         try:
             projects.add(start.project, start.branch)
         except Failed as failed:
-            console.show(f"Creating {start.branch.name} failed: {failed}")
+            bad(console, f"Creating {start.branch.name} failed: {failed}")
             return
-    console.show(f"Starting {start.agent} in {start.space.name}...")
+    info(console, f"Starting {start.agent} in {start.space.name}...")
     try:
         tab = spaces.open_tab(
             start.space, start.branch.folder, start.branch.name, start.agent
         )
     except Failed as failed:
-        console.show(f"No tab was opened: {failed}")
+        bad(console, f"No tab was opened: {failed}")
         return
     try:
         agent = _start_and_record(start, tab, spaces, tasks)
     except Failed as failed:
-        console.show(_close(spaces, tab, str(failed)))
+        bad(console, _close(spaces, tab, str(failed)))
         return
     except KeyboardInterrupt:
         # An agent whose task is not recorded does not stay.
-        console.show(_close(spaces, tab, f"{start.agent} was stopped."))
+        bad(console, _close(spaces, tab, f"{start.agent} was stopped."))
         raise
     _send_summary(start, agent, console, spaces)
-    console.show(f"Started Task {start.key} with {start.agent} in {start.space.name}.")
+    good(console, f"Started Task {start.key} with {start.agent} in {start.space.name}.")
