@@ -49,7 +49,7 @@ At a terminal the window looks like Claude Code's: a framed input box with a lin
 When you type nothing after `/start-task`, tk-octo asks how to say what to do, after the space: write it yourself, or have an agent suggest it. To have it suggested:
 
 1. Choose the agent: claude or codex. It suggests the work and then does the one you choose. grok cannot suggest work yet; choosing it tells you why and asks again.
-2. The agent reads the project once, without changing anything: its code and documents, its recent commits, its tasks and its backlog. The backlog is the file of work planned for later (`docs/backlog.md`, or where the repository's `docs/agents/tk-workflow.md` names it); the agent weighs its items first and cites the backlog in the evidence of the work it takes from it. It answers with three to five things to start, each with why and the files that show it. This can take a few minutes; Ctrl+C cancels.
+2. The agent reads the project once, without changing anything: its code and documents, its recent commits, its tasks and its backlog. The backlog is the file of work planned for later (`docs/backlog.md`, or where the repository's `docs/agents/tk-workflow.md` names it); the agent weighs its items first and cites the backlog in the evidence of the work it takes from it. It answers with three to five things to start, each with why and the files that show it, written in the answer language you chose with `/settings` (English until you choose). This can take a few minutes; Ctrl+C cancels.
 3. Choose one. It always starts on a new branch, named from the suggestion (`fix/login-retry`); if that name cannot be used, tk-octo asks for another. Work on a branch that already has a task is left out.
 4. Read the summary, now with `Why:` and `Evidence:` lines, and confirm it. The agent gets the same summary.
 
@@ -67,6 +67,8 @@ tk-octo then creates the new branch with `workbranch add`, opens a tab in the sp
 tk-octo then records the task as completed and closes those tabs. It leaves the tab it runs in open, and a tab it cannot close is shown with the reason; the task is completed either way. The task folder and the branch stay. Only the owner of a task completes it, and a completed branch cannot be started again: start new work on a new branch.
 
 tk-octo records each task in a SQLite file, `~/.config/tk-octo/octo.db`. Set `TK_OCTO_DB` to use another file. A database made by an earlier version of tk-octo cannot be used: tk-octo says so and leaves it alone. Delete it, or set `TK_OCTO_DB` to another file, to start a new one.
+
+`/settings` shows the settings and changes them: choose a setting, then its value, and Esc leaves both as they were. The one setting so far is the answer language, English or 한국어: the language claude and codex write their suggestions in. tk-octo's own messages stay in English. The settings are kept in `~/.config/tk-octo/config.toml`; set `TK_OCTO_CONFIG` to use another file. Saving rewrites the file with only the settings tk-octo knows, so other lines and comments in it are dropped. When the file cannot be used, tk-octo says why in one line and goes on with the defaults; save the settings with `/settings` to make the file right again.
 
 To see the version:
 

@@ -28,6 +28,7 @@ from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from tk_octo.ontology import Actor, Engine, open_engine
+from tk_octo.settings import Language
 from tk_octo.tui import Screen
 from tk_octo.work import (
     Cancelled,
@@ -1575,6 +1576,35 @@ def test_prompt_without_backlogs_is_as_it_was() -> None:
     assert told == PROMPT_WITHOUT_BACKLOGS
 
 
+KOREAN_ASK = (
+    "Write the title and the why in Korean. "
+    "Keep the type, the name and the evidence as described above.\n"
+)
+EVIDENCE_ASK = "- evidence: the paths of the files you read that show it\n"
+
+
+def test_prompt_in_english_is_as_it_was() -> None:
+    context = SuggestionContext(PROMPT_TASKS, PROMPT_COMMITS)
+
+    told = suggest_prompt.prompt(
+        PROMPT_PROJECT, context, ("feat", "fix"), Language.ENGLISH
+    )
+
+    assert told == PROMPT_WITHOUT_BACKLOGS
+
+
+def test_prompt_in_korean_asks_for_the_title_and_the_why_in_korean() -> None:
+    context = SuggestionContext(PROMPT_TASKS, PROMPT_COMMITS)
+
+    told = suggest_prompt.prompt(
+        PROMPT_PROJECT, context, ("feat", "fix"), Language.KOREAN
+    )
+
+    assert told == PROMPT_WITHOUT_BACKLOGS.replace(
+        EVIDENCE_ASK, EVIDENCE_ASK + KOREAN_ASK
+    )
+
+
 def test_prompt_puts_the_backlog_first_and_asks_to_cite_it(tmp_path: Path) -> None:
     base = backlog_repo(tmp_path)
     write(base / "docs" / "backlog.md", TWO_ITEMS)
@@ -1804,6 +1834,29 @@ def test_agent_is_told_backlogs_longer_than_an_argument_may_be(
     assert max(len(argument.encode()) for argument in call) < 128 * 1024
     [told] = sandbox.inputs()
     assert told.count(line) == 32 * 5
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+@pytest.mark.parametrize("language", [None, Language.ENGLISH, Language.KOREAN])
+def test_agent_is_asked_in_the_answer_language(
+    sandbox: "Sandbox", tmp_path: Path, kind: str, language: Language | None
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    answer = {"suggestions": [GOOD_SUGGESTION]}
+    kinds = {"claude": Claude, "codex": Codex}
+    if kind == "claude":
+        claude_answers(sandbox, answer)
+    else:
+        codex_answers(sandbox, json.dumps(answer))
+    if language is None:
+        advisor = kinds[kind](TASK_TYPES)
+    else:
+        advisor = kinds[kind](TASK_TYPES, answer_language=language)
+
+    advisor.suggest(project, SuggestionContext())
+
+    [told] = sandbox.inputs()
+    assert (KOREAN_ASK in told) is (language is Language.KOREAN)
 
 
 def test_claude_suggestions_that_are_not_whole_are_left_out(
@@ -3988,6 +4041,39 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     [task] = recorded(sandbox.database)
     assert task["task_id"] == "tk-octo:fix/login-retry"
     assert task["title"] == "Retry the login when the token expired"
+
+
+def test_e2e_claude_suggests_in_the_answer_language_saved(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+    tk_octo(sandbox, "/settings\n1\n2\n")
+
+    # Space octo, have an agent suggest, claude, then leave the suggestions.
+    done = tk_octo(sandbox, "/start-task\n1\n2\n1\n")
+
+    assert_ended_cleanly(done)
+    [told] = [given for given in sandbox.inputs() if "Suggest what" in given]
+    assert KOREAN_ASK in told
+
+
+def test_e2e_settings_that_cannot_be_used_are_told_and_english_is_asked(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    a_space_on_a_project(sandbox, tmp_path)
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+    sandbox.config.parent.mkdir(parents=True, exist_ok=True)
+    sandbox.config.write_text('answer_language = "ko"\nbroken\n')
+
+    done = tk_octo(sandbox, "/start-task\n1\n2\n1\n")
+
+    assert_ended_cleanly(done)
+    problem = f"[-] The settings in {sandbox.config} cannot be used: "
+    # Once as the window opens, and once as /start-task reads them.
+    assert done.stdout.count(problem) == 2
+    [told] = [given for given in sandbox.inputs() if "Suggest what" in given]
+    assert KOREAN_ASK not in told
 
 
 def test_e2e_refusing_a_new_branch_makes_nothing(

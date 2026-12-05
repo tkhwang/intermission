@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from tk_octo.settings import Language
 from tk_octo.work._process import CommandFailed
 from tk_octo.work.flow import Backlog, Project, Suggestion, SuggestionContext
 
@@ -60,6 +61,7 @@ def prompt(
     project: Project,
     context: SuggestionContext,
     task_types: Sequence[str],
+    answer_language: Language = Language.ENGLISH,
 ) -> str:
     """Return what the agent is asked about ``project``.
 
@@ -68,6 +70,8 @@ def prompt(
     first, as documents to read rather than orders, and the agent is asked to
     consider their items first and to cite the backlog it takes one from.
     Without a backlog the prompt is as it was before backlogs.
+    The title and the why are asked in ``answer_language``; in English the
+    prompt is as it was before the setting.
     """
     repositories = []
     for base in project.bases:
@@ -96,6 +100,7 @@ def prompt(
             "- name: a short name for its branch in kebab-case, such as login-retry",
             "- why: why it is worth doing now, in one or two sentences",
             "- evidence: the paths of the files you read that show it",
+            *_language_asks(answer_language),
             "",
             "Repositories of the project, with their recent commits:",
             *repositories,
@@ -104,6 +109,21 @@ def prompt(
             *(task_lines or ["- (none)"]),
         ]
     )
+
+
+def _language_asks(answer_language: Language) -> list[str]:
+    """Return what the agent is asked about the language of its answer, or nothing.
+
+    The agent writes in English unless it is asked otherwise. Only the words
+    meant for the user change: the type, the name and the evidence keep their
+    form, since tk-octo reads them.
+    """
+    if answer_language is Language.ENGLISH:
+        return []
+    return [
+        f"Write the title and the why in {answer_language.english_name}. "
+        "Keep the type, the name and the evidence as described above."
+    ]
 
 
 def _source(project: Project, base: Path, backlog: Backlog) -> str:

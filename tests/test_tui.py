@@ -9,6 +9,7 @@ prompt_toolkit documentation advises.
 import os
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from prompt_toolkit.input import PipeInput, create_pipe_input
@@ -209,6 +210,31 @@ def test_the_window_runs_the_command_chosen_on_the_screen(
     cli.message_window(screen)
 
     assert capsys.readouterr().out == cli.HELP + "\n"
+
+
+def test_the_list_of_the_window_offers_settings() -> None:
+    entries = [
+        Entry(command.name, command.summary) for command in cli.COMMANDS.values()
+    ]
+
+    assert [entry.name for entry in matches(entries, "/s")] == [
+        "/start-task",
+        "/settings",
+    ]
+
+
+def test_settings_are_chosen_with_the_arrows_on_the_screen(
+    keys: PipeInput,
+    screen: Screen,
+    own_settings: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    keys.send_text("/settings" + ENTER + ENTER + DOWN + ENTER + CTRL_D)
+
+    cli.message_window(screen)
+
+    assert own_settings.read_text().endswith('answer_language = "ko"\n')
+    assert "Answer language is now 한국어" in capsys.readouterr().out
 
 
 def test_the_window_ends_on_ctrl_d(

@@ -4,6 +4,7 @@ import json
 import shutil
 from collections.abc import Sequence
 
+from tk_octo.settings import Language
 from tk_octo.work import suggest_prompt
 from tk_octo.work._process import INTERRUPTED, CommandFailed, run
 from tk_octo.work.flow import Cancelled, Project, Suggestion, SuggestionContext
@@ -20,11 +21,18 @@ class Claude:
     """The ``claude`` command, run once in print mode for each question."""
 
     def __init__(
-        self, task_types: Sequence[str], timeout: float = suggest_prompt.TIMEOUT
+        self,
+        task_types: Sequence[str],
+        timeout: float = suggest_prompt.TIMEOUT,
+        answer_language: Language = Language.ENGLISH,
     ) -> None:
-        """Ask for work of ``task_types``, waiting up to ``timeout`` seconds."""
+        """Ask for work of ``task_types``, waiting up to ``timeout`` seconds.
+
+        The title and the why of the work are asked in ``answer_language``.
+        """
         self.task_types = tuple(task_types)
         self.timeout = timeout
+        self.answer_language = answer_language
 
     def unavailable(self) -> str | None:
         """Return why Claude cannot suggest work from here, or None when it can."""
@@ -68,7 +76,9 @@ class Claude:
                 command,
                 timeout=self.timeout,
                 cwd=project.base,
-                given=suggest_prompt.prompt(project, context, self.task_types),
+                given=suggest_prompt.prompt(
+                    project, context, self.task_types, self.answer_language
+                ),
             )
         except CommandFailed as failed:
             if failed.code == INTERRUPTED:

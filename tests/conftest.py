@@ -1,7 +1,8 @@
 """Fixtures shared by the tests: a sandbox to run tk-octo in.
 
-tk-octo starts outside commands and keeps a database under the home folder. A
-test must reach neither the real commands nor the developer's own database.
+tk-octo starts outside commands and keeps a database and a settings file under
+the home folder. A test must reach neither the real commands nor the developer's
+own database or settings.
 """
 
 import json
@@ -89,7 +90,7 @@ def _launcher(command: Path) -> str:
 
 
 class Sandbox:
-    """A home, a database path and a ``PATH`` that belong to one test.
+    """A home, a database path, a settings path and a ``PATH`` of one test.
 
     ``PATH`` is a single folder, so the only commands tk-octo can find are the
     fake ones the test installs there.
@@ -101,6 +102,7 @@ class Sandbox:
         self.commands = root / "bin"
         self.home = root / "home"
         self.database = root / "data" / "octo.db"
+        self.config = root / "data" / "config.toml"
         self.commands.mkdir(parents=True)
         self.home.mkdir()
 
@@ -115,6 +117,7 @@ class Sandbox:
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.root / "xdg"),
             "TK_OCTO_DB": str(self.database),
+            "TK_OCTO_CONFIG": str(self.config),
             # git reads no settings of the computer, only those of the sandbox.
             "GIT_CONFIG_NOSYSTEM": "1",
         }
@@ -213,6 +216,18 @@ class Sandbox:
             for path in self.root.rglob("*")
             if path != self.home and self.commands not in (path, *path.parents)
         )
+
+
+@pytest.fixture(autouse=True)
+def own_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give every test a settings file of its own, which does not exist yet.
+
+    A tk-octo the test runs with the environment of the tests reads it, not the
+    settings of the developer.
+    """
+    path = tmp_path / "own-settings" / "config.toml"
+    monkeypatch.setenv("TK_OCTO_CONFIG", str(path))
+    return path
 
 
 @pytest.fixture

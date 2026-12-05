@@ -70,7 +70,7 @@ def assert_is_a_hint(printed: str, quoted: str) -> None:
     assert printed.endswith("\n")
     assert printed.count("\n") == 1
     assert f'"{quoted}"' in printed
-    assert "Commands: /start-task, /complete-task, /help, /exit." in printed
+    assert "Commands: /start-task, /complete-task, /settings, /help, /exit." in printed
     assert "Ctrl+D" in printed
     assert "Ctrl+C" in printed
 
@@ -186,6 +186,115 @@ def test_help_names_help_and_exit_on_a_line_each() -> None:
     [exit_line] = [line for line in result.stdout.splitlines() if "/exit" in line]
     assert "help" in help_line.removeprefix("  /help").lower()
     assert "exit" in exit_line.removeprefix("  /exit").lower()
+
+
+def test_help_says_what_settings_does_on_one_line() -> None:
+    result = run("--help")
+
+    [line] = [line for line in result.stdout.splitlines() if "/settings" in line]
+    assert "settings" in line.removeprefix("  /settings").lower()
+    assert "answer language" in line
+
+
+SETTINGS_MENU = "[*] Settings:\n  1) Answer language: {}\nChoose [1]: "
+LANGUAGE_MENU = "[*] Answer language:\n  1) English{}\n  2) 한국어{}\nChoose [1-2]: "
+SAVED = "# tk-octo settings. /settings in tk-octo rewrites this file.\n"
+
+
+@pytest.mark.parametrize("message", ["/settings", "/settings ko"])
+def test_settings_saves_the_answer_language_chosen(
+    sandbox: "Sandbox", message: str
+) -> None:
+    result = run(stdin=f"{message}\n1\n2\n", env=sandbox.env)
+
+    shown, end = answers(result.stdout)
+    assert shown == (
+        SETTINGS_MENU.format("English")
+        + LANGUAGE_MENU.format(" (current)", "")
+        + f"[+] Answer language is now 한국어, saved in {sandbox.config}.\n"
+    )
+    assert end == "\n"
+    assert result.stderr == ""
+    assert result.returncode == 0
+    assert sandbox.config.read_text() == f'{SAVED}answer_language = "ko"\n'
+
+
+def test_settings_shows_the_answer_language_saved_before(sandbox: "Sandbox") -> None:
+    run(stdin="/settings\n1\n2\n", env=sandbox.env)
+
+    result = run(stdin="/settings\n1\n1\n", env=sandbox.env)
+
+    shown, _end = answers(result.stdout)
+    assert shown == (
+        SETTINGS_MENU.format("한국어")
+        + LANGUAGE_MENU.format("", " (current)")
+        + f"[+] Answer language is now English, saved in {sandbox.config}.\n"
+    )
+    assert sandbox.config.read_text() == f'{SAVED}answer_language = "en"\n'
+
+
+def test_settings_chosen_as_they_are_saves_nothing(sandbox: "Sandbox") -> None:
+    result = run(stdin="/settings\n1\n1\n", env=sandbox.env)
+
+    shown, _end = answers(result.stdout)
+    assert shown.endswith("[*] Answer language is already English.\n")
+    assert not sandbox.config.exists()
+
+
+@pytest.mark.parametrize(
+    ("typed", "last_question"),
+    [("/settings\n", "Choose [1]: "), ("/settings\n1\n", "Choose [1-2]: ")],
+)
+def test_settings_left_without_a_choice_change_nothing(
+    sandbox: "Sandbox", typed: str, last_question: str
+) -> None:
+    result = run(stdin=typed, env=sandbox.env)
+
+    # The choice ends with the input: the line moves on and the prompt is back.
+    assert result.stdout.endswith(f"{last_question}\n{PROMPT}\n")
+    assert result.stderr == ""
+    assert result.returncode == 0
+    assert not sandbox.config.parent.exists()
+
+
+def test_settings_that_cannot_be_used_are_told_and_can_be_saved_again(
+    sandbox: "Sandbox",
+) -> None:
+    sandbox.config.parent.mkdir(parents=True)
+    sandbox.config.write_text('answer_language = "fr"\n')
+    problem = (
+        f"[-] The settings in {sandbox.config} cannot be used: "
+        'answer_language is "fr": it must be "en" or "ko". Using English.\n'
+    )
+
+    result = run(stdin="/settings\n1\n1\n", env=sandbox.env)
+
+    assert result.stdout.startswith(problem + PROMPT)
+    shown, _end = answers(result.stdout.removeprefix(problem))
+    assert shown == (
+        problem
+        + SETTINGS_MENU.format("English")
+        + LANGUAGE_MENU.format(" (current)", "")
+        + f"[+] Answer language is now English, saved in {sandbox.config}.\n"
+    )
+    assert sandbox.config.read_text() == f'{SAVED}answer_language = "en"\n'
+    assert run(stdin="", env=sandbox.env).stdout == PROMPT + "\n"
+
+
+def test_settings_that_cannot_be_saved_say_why(sandbox: "Sandbox") -> None:
+    blocked = sandbox.root / "blocked"
+    blocked.write_text("a file where the folder of the settings would be")
+    config = blocked / "config.toml"
+
+    result = run(
+        stdin="/settings\n1\n2\n", env={**sandbox.env, "TK_OCTO_CONFIG": str(config)}
+    )
+
+    assert result.stdout.endswith(
+        f"[-] Could not save the settings in {config}: File exists\n{PROMPT}\n"
+    )
+    assert result.returncode == 0
+    assert blocked.read_text() == "a file where the folder of the settings would be"
 
 
 @pytest.mark.parametrize("message", ["/help", "/help me", "  /help  "])
