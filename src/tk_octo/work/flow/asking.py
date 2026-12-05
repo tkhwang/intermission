@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 
 from tk_octo.work.flow.chooser import Chooser
 from tk_octo.work.flow.console import Console
+from tk_octo.work.flow.telling import bad
 
 
 def choose(
@@ -36,12 +37,12 @@ def choose(
             # Too many digits for int(): no choice has such a number.
             number = 0
         if not 1 <= number <= last:
-            console.show(f"Type a number from 1 to {last}.")
+            bad(console, f"Type a number from 1 to {last}.")
             continue
         reason = refuse(number - 1)
         if reason is None:
             return number - 1
-        console.show(reason)
+        bad(console, reason)
 
 
 def confirm(console: Console, question: str) -> bool:
@@ -58,4 +59,4 @@ def confirm(console: Console, question: str) -> bool:
             return True
         if answer in ("n", "no"):
             return False
-        console.show("Type y or n.")
+        bad(console, "Type y or n.")

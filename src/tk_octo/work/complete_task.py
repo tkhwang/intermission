@@ -19,8 +19,11 @@ from tk_octo.work.flow import (
     Spaces,
     TaskRecord,
     Tasks,
+    bad,
     choose,
     confirm,
+    good,
+    info,
 )
 
 
@@ -141,38 +144,40 @@ def run(
     try:
         completion = _plan(console, spaces, projects, accounts, tasks)
     except Cancelled:
-        console.show("Cancelled.")
+        bad(console, "Cancelled.")
         return
     except Failed as failed:
-        console.show(str(failed))
+        bad(console, str(failed))
         return
     try:
         tasks.complete(completion.task, completion.owner)
     except Failed as failed:
-        console.show(f"The task was not completed: {failed}")
+        bad(console, f"The task was not completed: {failed}")
         return
     try:
         still_in = _still_in_folder(spaces, completion)
     except Failed as failed:
-        console.show(f"No tab was closed: {failed}")
+        bad(console, f"No tab was closed: {failed}")
         still_in = None
     for tab in completion.tabs:
         if tab.own:
-            console.show(
+            info(
+                console,
                 f"tk-octo runs in {tab.name} in {tab.space}: "
-                "close it yourself when you are done."
+                "close it yourself when you are done.",
             )
             continue
         if still_in is None:
             continue
         if tab.id not in still_in:
-            console.show(
+            bad(
+                console,
                 f"{tab.name} in {tab.space} is still open: "
-                "it no longer works only in the task folder."
+                "it no longer works only in the task folder.",
             )
             continue
         try:
             spaces.close_tab(tab.id)
         except Failed as failed:
-            console.show(f"{tab.name} in {tab.space} is still open: {failed}")
-    console.show(f"Completed Task {completion.task.key}.")
+            bad(console, f"{tab.name} in {tab.space} is still open: {failed}")
+    good(console, f"Completed Task {completion.task.key}.")
