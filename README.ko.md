@@ -48,7 +48,7 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 `/start-task` 뒤에 아무것도 적지 않으면 tk-octo 는 space 를 고른 뒤 할 일을 어떻게 정할지 묻습니다: 직접 쓰거나, agent 에게 제안받습니다. 제안받을 때는 이렇게 됩니다.
 
 1. agent 를 고릅니다: claude 나 codex. 그 agent 가 할 일을 제안하고, 고른 일도 맡습니다. grok 은 아직 제안할 수 없어서, 고르면 이유를 보이고 다시 묻습니다.
-2. agent 가 아무것도 바꾸지 않고 project 를 한 번 읽습니다: 코드와 문서, 최근 commit, task 기록. 그리고 시작할 일 3–5개를 이유와 근거 파일과 함께 답합니다. 몇 분 걸릴 수 있고, Ctrl+C 로 취소합니다.
+2. agent 가 아무것도 바꾸지 않고 project 를 한 번 읽습니다: 코드와 문서, 최근 commit, task 기록, backlog. backlog 는 나중에 할 일을 모은 파일 (`docs/backlog.md`, 또는 저장소의 `docs/agents/tk-workflow.md` 가 정한 곳) 이고, agent 는 그 항목을 먼저 고려하며 거기서 가져온 일의 근거에 backlog 를 답니다. 그리고 시작할 일 3–5개를 이유와 근거 파일과 함께 답합니다. 몇 분 걸릴 수 있고, Ctrl+C 로 취소합니다.
 3. 하나를 고릅니다. 언제나 제안에서 이름을 딴 새 branch 에서 시작하고 (`fix/login-retry`), 그 이름을 쓸 수 없으면 다른 이름을 묻습니다. 이미 task 가 있는 branch 의 일은 목록에서 빠집니다.
 4. `Why:` 와 `Evidence:` 줄이 더해진 summary 를 읽고 확인합니다. agent 도 같은 summary 를 받습니다.
 

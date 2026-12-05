@@ -8,11 +8,14 @@ open a tab, start the agent, record the task, send the summary.
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from tk_octo.work.flow import (
     Accounts,
     Advisors,
     Agent,
+    Backlog,
+    Backlogs,
     Branch,
     Cancelled,
     Console,
@@ -22,6 +25,7 @@ from tk_octo.work.flow import (
     Space,
     Spaces,
     Suggestion,
+    SuggestionContext,
     Tab,
     Tasks,
     bad,
@@ -270,13 +274,17 @@ def _suggest(
     accounts: Accounts,
     tasks: Tasks,
     advisors: Advisors,
+    backlogs: Backlogs,
     statuses: Mapping[str, str],
 ) -> Suggestion:
     """Have ``agent`` suggest work in ``project``, and return the one chosen.
 
-    A suggestion on a branch that already has a task, started or completed, is
-    left out. Raises ``Cancelled`` when the user stops the agent or leaves the
-    list, and ``Failed`` when no suggestion is left to choose.
+    The agent is told the tasks of the project, the recent commits and the
+    backlog of each repository. A backlog that cannot be used is left out with
+    the reason. A suggestion on a branch that already has a task, started or
+    completed, is left out. Raises ``Cancelled`` when the user stops the
+    agent or leaves the list, and ``Failed`` when no suggestion is left to
+    choose.
     """
     # A project that gets no new branch cannot start a suggestion: say so first.
     projects.parent_branch(project)
@@ -284,12 +292,15 @@ def _suggest(
     commits = {
         base: accounts.recent_commits(base, RECENT_COMMITS) for base in project.bases
     }
+    planned = _backlogs(console, project, backlogs)
     with waiting(
         console,
         f"Asking {agent} what to start next in {project.name}",
         "This can take a few minutes; Ctrl+C cancels.",
     ):
-        found = advisors.suggest(agent, project, records, commits)
+        found = advisors.suggest(
+            agent, project, SuggestionContext(records, commits, planned)
+        )
     left = [one for one in found if not _has_a_task(one, project, projects, statuses)]
     if not left:
         raise Failed(
@@ -299,6 +310,26 @@ def _suggest(
     console.show("\n".join([f"Suggestions of {agent}:", *map(_describe, left)]))
     labels = [f"[{one.kind}] {one.title}" for one in left]
     return left[choose(console, "Start which?", labels)]
+
+
+def _backlogs(
+    console: Console, project: Project, backlogs: Backlogs
+) -> dict[Path, Backlog]:
+    """Return the backlog of each repository of ``project`` that has one.
+
+    A backlog that cannot be used is left out, and the reason is shown: work
+    can still be suggested without it.
+    """
+    found = {}
+    for base in project.bases:
+        try:
+            backlog = backlogs.backlog_of(base)
+        except Failed as failed:
+            info(console, str(failed))
+            continue
+        if backlog is not None:
+            found[base] = backlog
+    return found
 
 
 def _has_a_task(
@@ -328,6 +359,7 @@ def _plan(
     accounts: Accounts,
     tasks: Tasks,
     advisors: Advisors,
+    backlogs: Backlogs,
 ) -> Start:
     """Ask what to start, show the summary, and return it once it is confirmed.
 
@@ -342,7 +374,15 @@ def _plan(
     if not request.strip() and _choose_way(console):
         agent = _choose_advisor(console, tasks, advisors)
         chosen = _suggest(
-            console, agent, project, projects, accounts, tasks, advisors, statuses
+            console,
+            agent,
+            project,
+            projects,
+            accounts,
+            tasks,
+            advisors,
+            backlogs,
+            statuses,
         )
         branch = _ask_new_branch(console, project, projects, accounts, statuses, chosen)
         start = Start(
@@ -441,6 +481,7 @@ def run(
     accounts: Accounts,
     tasks: Tasks,
     advisors: Advisors,
+    backlogs: Backlogs,
 ) -> None:
     """Start the work that ``request`` describes, and ask for what it lacks.
 
@@ -456,7 +497,9 @@ def run(
     again. An agent that did not get the summary keeps running with its task.
     """
     try:
-        start = _plan(request, console, spaces, projects, accounts, tasks, advisors)
+        start = _plan(
+            request, console, spaces, projects, accounts, tasks, advisors, backlogs
+        )
     except Cancelled:
         bad(console, "Cancelled.")
         return

@@ -2,12 +2,11 @@
 
 import json
 import shutil
-from collections.abc import Mapping, Sequence
-from pathlib import Path
+from collections.abc import Sequence
 
 from tk_octo.work import suggest_prompt
 from tk_octo.work._process import INTERRUPTED, CommandFailed, run
-from tk_octo.work.flow import Cancelled, Project, Suggestion, TaskRecord
+from tk_octo.work.flow import Cancelled, Project, Suggestion, SuggestionContext
 
 # The tools Claude may use while it suggests: they read files and change none.
 READ_ONLY_TOOLS = "Read,Grep,Glob"
@@ -36,8 +35,7 @@ class Claude:
     def suggest(
         self,
         project: Project,
-        tasks: Sequence[TaskRecord],
-        commits: Mapping[Path, Sequence[str]],
+        context: SuggestionContext,
     ) -> list[Suggestion]:
         """Ask Claude what to start next in ``project``, reading only.
 
@@ -49,7 +47,7 @@ class Claude:
         command = [
             "claude",
             "-p",
-            suggest_prompt.prompt(project, tasks, commits, self.task_types),
+            suggest_prompt.prompt(project, context, self.task_types),
             "--output-format",
             "json",
             "--json-schema",

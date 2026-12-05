@@ -10,6 +10,7 @@
 - intents: docs/intents/          # signoff 된 intent
 - specs:   docs/specs/{module}/   # module 코드의 소문자 폴더 (CORE → docs/specs/core/)
 - tasks_root: docs/tasks/         # task 마다 <tasks_root>/<slug>/ 를 쓴다
+- backlog: docs/backlog.md        # 나중에 할 일. tk-signoff 가 남은 일을 덧붙이고 tk-intent 가 시작한 항목을 지운다 (docs/specs/work/backlog.md)
 
 ## Modules
 | code | name | code locations |

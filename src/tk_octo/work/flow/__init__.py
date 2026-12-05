@@ -13,6 +13,8 @@ from tk_octo.work.flow.accounts import Accounts
 from tk_octo.work.flow.advisors import Advisors
 from tk_octo.work.flow.agent import Agent
 from tk_octo.work.flow.asking import choose, confirm
+from tk_octo.work.flow.backlog import Backlog
+from tk_octo.work.flow.backlogs import Backlogs
 from tk_octo.work.flow.branch import Branch
 from tk_octo.work.flow.cancelled import Cancelled
 from tk_octo.work.flow.chooser import Chooser
@@ -24,6 +26,7 @@ from tk_octo.work.flow.projects import Projects
 from tk_octo.work.flow.space import Space
 from tk_octo.work.flow.spaces import Spaces
 from tk_octo.work.flow.suggestion import Suggestion
+from tk_octo.work.flow.suggestion_context import SuggestionContext
 from tk_octo.work.flow.tab import Tab
 from tk_octo.work.flow.task_record import TaskRecord
 from tk_octo.work.flow.tasks import Tasks
@@ -34,6 +37,8 @@ __all__ = [
     "Accounts",
     "Advisors",
     "Agent",
+    "Backlog",
+    "Backlogs",
     "Branch",
     "Cancelled",
     "Chooser",
@@ -45,6 +50,7 @@ __all__ = [
     "Space",
     "Spaces",
     "Suggestion",
+    "SuggestionContext",
     "Tab",
     "TaskRecord",
     "Tasks",
