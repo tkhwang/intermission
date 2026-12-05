@@ -99,18 +99,6 @@ class TaskDatabase:
         agent = load_ontology().action_types["start_task"].parameters["agent"]
         return [str(kind) for kind in agent.enum or ()]
 
-    def tasks_of(self, project: str) -> dict[str, str]:
-        """Return the status of the task of each branch of ``project`` that has one.
-
-        A database that does not exist yet has no task, and is not created.
-        """
-        database = _existing()
-        if database is None:
-            return {}
-        with _opened(database) as engine:
-            tasks = engine.query("Task", where={"project": project}, limit=None)
-            return {task["branch"]: task["status"] for task in tasks}
-
     def records_of(self, project: str) -> list[TaskRecord]:
         """Return the tasks of ``project``, started and completed, by their keys.
 
