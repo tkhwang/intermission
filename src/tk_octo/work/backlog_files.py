@@ -32,7 +32,7 @@ class BacklogFiles:
         A file that is missing or holds only blanks is no backlog. One longer
         than ``LIMIT`` is cut at the end of its last whole line within it.
         Raises ``Failed`` when the backlog is outside the repository, is a
-        folder, cannot be read, or is not UTF-8 text.
+        folder, cannot be read, is not UTF-8 text, or holds a NUL character.
         """
         source = self._source(base)
         shown = f"{base.name}/{source}"
@@ -55,19 +55,24 @@ class BacklogFiles:
                 f"{shown} cannot be used as a backlog: {error.strerror}."
             ) from None
         try:
-            data.decode("utf-8")
+            whole = data.decode("utf-8")
         except UnicodeDecodeError:
             raise Failed(
                 f"{shown} cannot be used as a backlog: it is not UTF-8 text."
             ) from None
+        if not whole.strip():
+            return None
+        if "\0" in whole:
+            # The prompt goes to an agent as a command argument, which cannot
+            # hold NUL.
+            raise Failed(
+                f"{shown} cannot be used as a backlog: it holds a NUL character."
+            )
         cut = len(data) > LIMIT
         if cut:
             # Whole lines only: a line cut in two could say something else.
             data = data[: data.rfind(b"\n", 0, LIMIT) + 1]
-        text = data.decode("utf-8")
-        if not cut and not text.strip():
-            return None
-        return Backlog(str(source), text, cut)
+        return Backlog(str(source), data.decode("utf-8"), cut)
 
     def _source(self, base: Path) -> PurePosixPath:
         """Return where the repository at ``base`` keeps its backlog.

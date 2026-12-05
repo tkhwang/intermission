@@ -1427,6 +1427,28 @@ def test_backlog_that_is_not_utf8_is_a_reason(tmp_path: Path) -> None:
     )
 
 
+def test_backlog_of_only_blanks_longer_than_the_limit_is_none(
+    tmp_path: Path,
+) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", "\n" * (32 * 1024 + 1))
+
+    assert BacklogFiles().backlog_of(base) is None
+
+
+def test_backlog_with_a_nul_character_is_a_reason(tmp_path: Path) -> None:
+    # An agent is given the backlog as a command argument, which cannot hold NUL.
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", "- one\n- t\x00wo\n")
+
+    with pytest.raises(Failed) as failed:
+        BacklogFiles().backlog_of(base)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/backlog.md cannot be used as a backlog: it holds a NUL character."
+    )
+
+
 def test_backlog_that_cannot_be_read_is_a_reason(tmp_path: Path) -> None:
     base = backlog_repo(tmp_path)
     write(base / "docs" / "backlog.md", TWO_ITEMS)
