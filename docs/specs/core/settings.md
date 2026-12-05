@@ -38,7 +38,7 @@ tk-octo 는 사용자가 고른 설정을 파일 하나에 남겨, 다음 실행
   | 읽을 수 없는 파일 (권한, 폴더인 경로 등) | 운영체제의 이유 (`Permission denied`, `Is a directory`) |
   | UTF-8 이 아닌 글 | `it is not UTF-8 text` |
   | TOML 문법 오류 | `tomllib` 의 오류 글 (`Invalid value (at line 1, column 19)`) |
-  | `answer_language` 가 모르는 문자열이거나 문자열이 아님 | `answer_language is "fr": it must be "en" or "ko"` (문자열이 아니면 따옴표 없이 값) |
+  | `answer_language` 가 모르는 문자열이거나 문자열이 아님 | `answer_language is "fr": it must be "en" or "ko"` (문자열은 JSON 처럼 escape 해 줄바꿈도 `\n` 으로 한 줄에 보이고, 문자열이 아니면 따옴표 없이 값) |
 
 ## `/settings`
 

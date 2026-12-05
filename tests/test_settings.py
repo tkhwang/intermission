@@ -75,6 +75,10 @@ def test_unknown_settings_are_ignored_when_read(config: Path) -> None:
             'answer_language is "fr": it must be "en" or "ko"',
         ),
         ("answer_language = 3\n", 'answer_language is 3: it must be "en" or "ko"'),
+        (
+            'answer_language = "fr\\nextra"\n',
+            'answer_language is "fr\\nextra": it must be "en" or "ko"',
+        ),
         ("answer_language = \n", "Invalid value (at line 1, column 19)"),
     ],
 )

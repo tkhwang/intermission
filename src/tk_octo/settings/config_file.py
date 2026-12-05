@@ -6,6 +6,7 @@ and writes it itself, since the standard library has no TOML writer: the values
 are short words that need no escaping.
 """
 
+import json
 import os
 import tempfile
 import tomllib
@@ -57,7 +58,9 @@ def load() -> tuple[Settings, str | None]:
     known = {language.value: language for language in Language}
     if isinstance(value, str) and value in known:
         return Settings(answer_language=known[value]), None
-    shown = f'"{value}"' if isinstance(value, str) else str(value)
+    # A string is shown escaped, as JSON writes it, so a newline in it cannot
+    # break the reason over several lines.
+    shown = json.dumps(value, ensure_ascii=False) if isinstance(value, str) else value
     choices = " or ".join(f'"{language.value}"' for language in Language)
     return Settings(), _unusable(
         path, f"{_LANGUAGE_KEY} is {shown}: it must be {choices}"
