@@ -34,6 +34,8 @@ PROJECT = tomllib.loads(
 COMMAND = Path(sys.executable).parent / "tk-octo"
 PROMPT = "> "
 TIMEOUT = 10
+# The help line under the input box: the box has been drawn.
+HELP_LINE = b"/ for commands"
 
 
 def run(
@@ -92,6 +94,16 @@ def read_until(fd: int, marker: bytes) -> bytes:
         if not chunk:
             pytest.fail(f"{marker!r} did not appear; the output was {output!r}")
         output += chunk
+    return output
+
+
+def read_past(fd: int, *markers: bytes) -> bytes:
+    """Read the output of a command until ``markers`` have appeared in this order."""
+    output = b""
+    for marker in markers:
+        seen = len(output)
+        while marker not in output[seen:]:
+            output += read_until(fd, marker)
     return output
 
 
@@ -354,7 +366,9 @@ def test_erasing_a_wide_character_keeps_the_line_intact(utf8_erase: str) -> None
     try:
         read_until(terminal, PROMPT.encode())
         os.write(terminal, "안녕".encode() + b"\x7f" + b"x\r")
-        read_until(terminal, '"안x"'.encode())
+        # Ctrl+D waits for the next box: until it is drawn the terminal still
+        # edits lines itself, and Linux would hand the key over as another byte.
+        read_past(terminal, '"안x"'.encode(), HELP_LINE)
         os.write(terminal, b"\x04")
         # A command cannot finish exiting until what it printed has been read.
         read_to_end(terminal)
@@ -383,9 +397,10 @@ def test_a_person_at_a_terminal_gets_the_screen() -> None:
         os.close(command_side)
     try:
         # The help line under the box shows the screen is drawn.
-        screen = read_until(terminal, b"/ for commands")
+        screen = read_until(terminal, HELP_LINE)
         os.write(terminal, b"hello\r")
-        screen += read_until(terminal, b'"hello" is not a command.')
+        # Ctrl+D waits for the next box, as in the test above.
+        screen += read_past(terminal, b'"hello" is not a command.', HELP_LINE)
         os.write(terminal, b"\x04")
         screen += read_to_end(terminal)
 
