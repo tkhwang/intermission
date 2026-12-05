@@ -1,11 +1,11 @@
 ---
-id: WORK005
+id: WORK006
 slug: enhance-task-suggestion
 module: WORK
 created: 2026-12-05T11:51:35.000Z
 updated: 2026-12-05T14:35:17.000Z
 ---
-# WORK005 · agent 의 다음 할 일 제안 개선
+# WORK006 · agent 의 다음 할 일 제안 개선
 
 ## Background
 - "다음에 무엇을 할지" 를 잘 제안하는 것은 octo 의 가장 중요한 기능 가운데 하나다. 그런데 장기적으로 할 일이 한곳에 모여 있지 않다. `docs/tasks/<slug>/` 의 intent·plan·todo 는 지금 고른 한 일만 담고 signoff 때 지워지며, follow-up 은 signoff 된 intent 의 `## Outcome` (`docs/intents/WORK004-suggest-task.md` 등) 과 `Non-goals` 의 `follow-up intent:` 줄에 흩어져 있다. 제안하는 agent 는 이것을 매번 docs 전체에서 찾아 읽어야 하고 놓치기 쉽다.
@@ -49,6 +49,7 @@ _None._
 - 2026-12-05 · 남은 작업은 signoff 때 backlog 에 덧붙인다 → skills 쪽 task (②) 의 `tk-signoff` 가 맡는다. 이미 signoff 된 intent 의 남은 작업은 이 task 가 한 번 옮긴다 · 지금은 Outcome 에만 남거나 plan.md 와 함께 지워진다
 - 2026-12-05 · R1 계약 맞춤 → skills 쪽 결정 (BRIEF.md Q3) 에 따라 어느 module 에도 속하지 않는 항목은 `## General` 절에 두고, 절은 처음 항목이 들어갈 때 만든다 · 두 task 가 같은 계약을 따른다
 - 2026-12-05 · R4 확인 방법 → 화면 대신 같은 경로를 이 branch 를 base 로 실제 claude·codex 로 돌린다. 화면 확인은 merge 뒤 · 제안받기는 base worktree (`main`) 의 backlog 를 읽어 merge 전에는 화면에서 확인할 수 없다
+- 2026-12-06 · ID 를 WORK005 에서 WORK006 으로 바꿨다: main 에 먼저 merge 된 resume-started-task 가 WORK005 를 썼다
 
 ## Outcome
 - 2026-12-05 · Go with follow-ups

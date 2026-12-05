@@ -15,9 +15,10 @@
 - `herdr.py` 의 `reading(...)` 범위를 값을 꺼내는 줄로 좁히기 — `hc` 호출의 실패가 형식 오류처럼 보일 수 있다 · from: WORK002
 - Ctrl+C 로 끊은 바깥 명령의 자식 process 가 정리되는지 `pytest -W error` 로 확인하기 — 끊은 자식을 기다리지 않아 `ResourceWarning` 이 났다 (`src/tk_octo/work/_process.py`) · from: WORK001
 - `tests/test_work.py` (약 4500 줄) 를 흐름·경계·e2e 로 나누고, 테스트 파일마다 따로 둔 `PROJECT`·`TIMEOUT` 을 `tests/conftest.py` 로 모으기 — 파일 하나가 너무 커서 고칠 곳을 찾기 어렵다 · from: WORK002
-- merge 뒤 실제 화면 (`/start-task` → `Ask an agent`) 에서 claude·codex 제안의 Evidence 에 `docs/backlog.md` 가 보이는지 확인하기 — merge 전에는 base worktree 에 backlog 가 없어 같은 경로를 script 로만 확인했다 · from: WORK005
-- 제안 prompt 에 evidence 는 repo 안의 파일 경로만 쓰라고 더하기 — claude 가 evidence 에 intent ID (`WORK004`) 를 섞었다 (`src/tk_octo/work/suggest_prompt.py`) · from: WORK005
-- backlog 글 속 `</document_content>` 같은 태그를 escape 하거나 CDATA 로 감싸기 — prompt 의 문서 경계가 흐려질 수 있다 (`src/tk_octo/work/suggest_prompt.py` `_documents`) · from: WORK005
+- merge 뒤 실제 화면 (`/start-task` → `Ask an agent`) 에서 claude·codex 제안의 Evidence 에 `docs/backlog.md` 가 보이는지 확인하기 — merge 전에는 base worktree 에 backlog 가 없어 같은 경로를 script 로만 확인했다 · from: WORK006
+- 제안 prompt 에 evidence 는 repo 안의 파일 경로만 쓰라고 더하기 — claude 가 evidence 에 intent ID (`WORK004`) 를 섞었다 (`src/tk_octo/work/suggest_prompt.py`) · from: WORK006
+- backlog 글 속 `</document_content>` 같은 태그를 escape 하거나 CDATA 로 감싸기 — prompt 의 문서 경계가 흐려질 수 있다 (`src/tk_octo/work/suggest_prompt.py` `_documents`) · from: WORK006
+- 이어서 시작한 일 (누가, 언제, 어떤 agent 로, 덧붙인 말) 을 ontology 에 기록한다 — 지금 `resume_task` 는 기록이 없어 Task 의 `agent` 가 지금 붙은 agent 와 다를 수 있다 · from: WORK005
 
 ## CORE
 - 여러 줄 입력 (Shift+Enter 등) — 긴 할 일을 한 줄로만 쓸 수 있다 · from: CORE002

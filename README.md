@@ -41,9 +41,10 @@ At a terminal the window looks like Claude Code's: a framed input box with a lin
 
 1. Choose the Herdr space. Each space is shown as `[<project>] <space name>`, with the workbranch project it works in. A space outside every project shows `[-]`; choosing it tells you why and asks again.
 2. Choose a branch of that project, or `(new branch)`. The list is titled with the project and the space you chose. A new branch asks for its task type (`feat` when you press Enter) and its name, then is named the way workbranch names it: `feat/login` from a base such as `main`, or `feat/x-login` from a feature branch `feat/x`.
+   A branch with a started task shows `(task started)`. Choosing it resumes that task instead of starting new work: no branch is made and nothing new is recorded. Use it when you closed the agent's tab, or to put one more agent on the branch. Only the task's owner can resume it, and a completed branch cannot be started again.
 3. Choose the agent: claude, codex or grok.
-4. Type what the agent should do, if you did not type it after the command.
-5. Read the summary and confirm it with Yes (No or Esc cancels). Nothing changes before this.
+4. Type what the agent should do, if you did not type it after the command. When you resume a task, what you type is added as a `Note:` line under the task's own title instead, and you can leave it empty.
+5. Read the summary and confirm it with Yes (No or Esc cancels). Nothing changes before this. A resumed task's summary starts with `Action: resume_task` and ends with a `Tabs:` line: the tabs that already work in the branch's folder, marked `(working)` while their agent works, so you see whether one more agent joins them.
 
 When you type nothing after `/start-task`, tk-octo asks how to say what to do, after the space: write it yourself, or have an agent suggest it. To have it suggested:
 
