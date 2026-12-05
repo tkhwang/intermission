@@ -27,6 +27,7 @@ CTRL_D = "\x04"
 ESC = "\x1b"
 CTRL_N = "\x0e"
 CTRL_P = "\x10"
+CTRL_Z = "\x1a"
 SPACES = ["tk-octo · feat-login", "tk-octo · main", "notes"]
 
 ENTRIES = [
@@ -68,6 +69,7 @@ def test_wide_characters_are_typed_and_erased(keys: PipeInput, screen: Screen) -
         pytest.param(CTRL_D, id="ctrl-d-on-an-empty-line"),
         pytest.param(CTRL_C, id="ctrl-c"),
         pytest.param("half a message" + CTRL_C, id="ctrl-c-with-text"),
+        pytest.param(CTRL_Z + ENTER, id="ctrl-z-then-enter-as-on-windows"),
     ],
 )
 def test_leaving_the_box_is_a_cancellation(
@@ -368,3 +370,33 @@ def test_ctrl_n_moves_to_no_in_a_confirmation(keys: PipeInput, screen: Screen) -
     keys.send_text(CTRL_N + ENTER)
 
     assert screen.confirm("Start?") is False
+
+
+def test_ctrl_z_then_enter_ends_the_window(
+    keys: PipeInput, screen: Screen, capsys: pytest.CaptureFixture[str]
+) -> None:
+    keys.send_text(CTRL_Z + ENTER + "hello" + ENTER)
+
+    cli.message_window(screen)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_ctrl_z_after_text_is_part_of_the_message(
+    keys: PipeInput, screen: Screen
+) -> None:
+    keys.send_text("a" + CTRL_Z + ENTER)
+
+    assert screen.ask(PROMPT) == "a" + CTRL_Z
+
+
+def test_blank_messages_are_left_out_of_the_session_history(
+    keys: PipeInput, screen: Screen
+) -> None:
+    for message in ["hello", "   "]:
+        keys.send_text(message + ENTER)
+        screen.ask(PROMPT)
+
+    keys.send_text(UP + ENTER)
+
+    assert screen.ask(PROMPT) == "hello"

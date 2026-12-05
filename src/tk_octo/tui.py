@@ -41,6 +41,9 @@ from prompt_toolkit.widgets import Frame
 from tk_octo.work import Cancelled
 
 PROMPT = "> "
+# What Ctrl+Z types. Alone in the box, Enter takes it as the end of input, as
+# the Windows console does.
+CTRL_Z = "\x1a"
 HELP_LINE = "  / for commands · ↑↓ for earlier messages · Ctrl+D or /exit to exit"
 STYLE = Style.from_dict(
     {
@@ -72,6 +75,15 @@ def matches(entries: Sequence[Entry], typed: str) -> list[Entry]:
     return [entry for entry in entries if entry.name.startswith(typed)]
 
 
+class _MessageHistory(InMemoryHistory):
+    """The messages of a session, without those that are only blank."""
+
+    def append_string(self, string: str) -> None:
+        """Remember ``string`` unless it is only spaces."""
+        if string.strip():
+            super().append_string(string)
+
+
 class Screen:
     """The console of the message window when a person types at a terminal."""
 
@@ -89,7 +101,7 @@ class Screen:
         self.input = input
         self.output = output
         # The messages of this session. A command's questions keep no history.
-        self.history = InMemoryHistory()
+        self.history = _MessageHistory()
 
     def show(self, text: str) -> None:
         """Print ``text`` on lines of its own, above the input box."""
@@ -100,8 +112,9 @@ class Screen:
 
         The message window asks with ``PROMPT``: the box then offers the list of
         commands, the help line and the earlier messages. A command's question
-        is asked in the same box without them. When the input ends on an empty
-        line or Ctrl+C is pressed, this raises ``Cancelled``.
+        is asked in the same box without them. When the input ends (Ctrl+D on an
+        empty line, or Ctrl+Z then Enter) or Ctrl+C is pressed, this raises
+        ``Cancelled``.
         """
         window = prompt == PROMPT
         entries = self.entries if window else []
@@ -304,6 +317,9 @@ class _InputBox:
 
         @bindings.add("enter")
         def _send(event: KeyPressEvent) -> None:
+            if self.buffer.text == CTRL_Z:
+                event.app.exit(exception=EOFError())
+                return
             self._complete()
             self.buffer.validate_and_handle()
 
