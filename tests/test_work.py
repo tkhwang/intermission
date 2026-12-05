@@ -390,13 +390,6 @@ def test_tasks_database_is_in_the_home_folder_by_default(
     assert database_path() == sandbox.home / ".config" / "tk-octo" / "octo.db"
 
 
-def test_tasks_of_a_database_that_does_not_exist_yet_are_none(
-    sandbox: "Sandbox",
-) -> None:
-    assert TaskDatabase().tasks_of("tk-octo") == {}
-    assert sandbox.created() == []
-
-
 def test_tasks_are_recorded_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
     tasks = TaskDatabase()
 
@@ -413,8 +406,10 @@ def test_tasks_are_recorded_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
             "owner": OWNER,
         }
     ]
-    assert tasks.tasks_of("tk-octo") == {"feat/x": "started"}
-    assert tasks.tasks_of("other") == {}
+    assert tasks.records_of("tk-octo") == [
+        TaskRecord("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+    ]
+    assert tasks.records_of("other") == []
     assert stat.S_IMODE(sandbox.database.parent.stat().st_mode) == 0o700
     assert list(sandbox.home.iterdir()) == []
 
@@ -482,7 +477,7 @@ def test_tasks_database_of_another_ontology_is_a_reason_and_is_closed(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         with pytest.raises(Failed) as looking:
-            tasks.tasks_of("tk-octo")
+            tasks.records_of("tk-octo")
         with pytest.raises(Failed) as recording:
             tasks.start("tk-octo", "feat/x", "claude", "fix the login bug", OWNER)
         reasons = [str(looking.value), str(recording.value)]
@@ -502,19 +497,6 @@ def test_tasks_database_of_another_ontology_is_a_reason_and_is_closed(
         for warning in caught
         if issubclass(warning.category, ResourceWarning)
     ] == []
-
-
-def test_tasks_tell_the_status_of_each_branch(sandbox: "Sandbox") -> None:
-    tasks = TaskDatabase()
-    tasks.start("tk-octo", "feat/x", "claude", "first", OWNER)
-    tasks.start("tk-octo", "feat/y", "claude", "second", OWNER)
-    engine = open_engine(sandbox.database)
-    with closing(engine.store):
-        engine.execute(
-            "complete_task", {"task": "tk-octo:feat/x"}, Actor(OWNER, "owner")
-        )
-
-    assert tasks.tasks_of("tk-octo") == {"feat/x": "completed", "feat/y": "started"}
 
 
 def test_open_tasks_are_the_started_ones_in_the_order_of_their_keys(
@@ -653,7 +635,7 @@ def test_tasks_database_that_is_not_a_database_is_a_reason(
     sandbox.database.write_bytes(b"not a database" * 100)
 
     with pytest.raises(Failed) as failed:
-        TaskDatabase().tasks_of("tk-octo")
+        TaskDatabase().records_of("tk-octo")
 
     assert str(sandbox.database) in str(failed.value)
     assert "\n" not in str(failed.value)
@@ -1790,7 +1772,9 @@ class World:
     """Stand-ins for herdr, workbranch, git and the task database.
 
     ``calls`` keeps, in order, everything the flow asked for once it started to
-    change things. ``failing`` names the calls that fail.
+    change things. ``failing`` names the calls that fail. ``tasks`` gives the
+    status of the task of a branch, owned by ``OWNER``; ``records`` lists tasks
+    in full.
     """
 
     calls: list[tuple[str, ...]] = field(default_factory=list)
@@ -1802,6 +1786,8 @@ class World:
     tasks: dict[str, str] = field(default_factory=dict)
     open_records: list[TaskRecord] = field(default_factory=list)
     records: list[TaskRecord] = field(default_factory=list)
+    records_later: list[TaskRecord] | None = None
+    records_read: int = 0
     commits: dict[Path, list[str]] = field(default_factory=dict)
     suggestions: list[Suggestion] = field(default_factory=list)
     cannot_suggest: dict[str, str] = field(default_factory=dict)
@@ -1968,20 +1954,29 @@ class FakeTasks:
     def agents(self) -> Sequence[str]:
         return ("claude", "codex", "grok")
 
-    def tasks_of(self, project: str) -> dict[str, str]:
-        if "tasks_of" in self.world.failing:
-            raise Failed("The database cannot be used: it follows another ontology")
-        return self.world.tasks
-
     def start(
         self, project: str, branch: str, agent: str, title: str, owner: str
     ) -> None:
         self.world.did("start", project, branch, agent, title, owner)
 
     def records_of(self, project: str) -> Sequence[TaskRecord]:
-        if "records_of" in self.world.failing:
+        """Return ``records``, then a task of ``OWNER`` for each branch in ``tasks``.
+
+        A second look finds ``records_later`` in place of ``records`` when it is
+        set.
+        """
+        self.world.records_read += 1
+        again = self.world.records_read > 1
+        if ("records_of_again" if again else "records_of") in self.world.failing:
             raise Failed("The database cannot be used: it follows another ontology")
-        return self.world.records
+        later = self.world.records_later
+        return [
+            *(later if again and later is not None else self.world.records),
+            *(
+                TaskRecord(project, branch, "claude", f"on {branch}", OWNER, status)
+                for branch, status in self.world.tasks.items()
+            ),
+        ]
 
     def open_tasks(self) -> Sequence[TaskRecord]:
         if "open_tasks" in self.world.failing:
@@ -2132,16 +2127,176 @@ def test_flow_takes_the_branch_and_the_agent_that_were_chosen() -> None:
     ]
 
 
-def test_flow_marks_a_started_branch_and_asks_for_another() -> None:
-    world = World(tasks={"fix/b": "started"})
+# A task its owner started on fix/b, and what resuming it with codex asks of
+# the tools: no branch is made and no task is recorded.
+FIX_B_TASK = TaskRecord("tk-octo", "fix/b", "claude", "fix the login bug", OWNER)
+RESUME_TAB = ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "codex")
+
+
+def resumed(note: str | None, agent: str = "codex", tabs: str = "none") -> str:
+    """Return the summary of resuming ``FIX_B_TASK``, with ``note`` when it is one."""
+    return "\n".join(
+        [
+            "Action: resume_task",
+            "Object: Task tk-octo:fix/b",
+            "Request: fix the login bug",
+            *([f"Note: {note}"] if note is not None else []),
+            "Space: octo",
+            "Branch: fix/b",
+            f"Agent: {agent}",
+            f"Folder: {ROOT / 'fix-b'}",
+            f"Tabs: {tabs}",
+        ]
+    )
+
+
+def test_flow_resumes_the_started_task_of_its_owner_and_records_nothing() -> None:
+    world = World(records=[FIX_B_TASK])
+
+    console = world.flow("check the tests too", "1", "2", "2", "")
+
+    summary = resumed("check the tests too")
+    assert "fix/b (task started)" in console.shown[2]
+    assert "Anything to add? (Enter skips) " not in console.shown
+    assert summary in console.shown
+    assert console.answers == []
+    assert world.calls == [RESUME_TAB, START_AGENT, ("prompt", "t7", summary)]
+    assert console.shown[-1] == "Resumed Task tk-octo:fix/b with codex in octo."
+
+
+@pytest.mark.parametrize(
+    ("answer", "note"),
+    [
+        pytest.param("  add a test  ", "add a test", id="written"),
+        pytest.param("", None, id="enter"),
+        pytest.param("   ", None, id="blank"),
+    ],
+)
+def test_flow_asks_once_what_to_add_when_the_command_did_not_say(
+    answer: str, note: str | None
+) -> None:
+    world = World(records=[FIX_B_TASK])
+
+    # Space, "Write it", the started branch, claude, the note, the confirmation.
+    console = world.flow("", "1", "1", "2", "1", answer, "")
+
+    assert console.shown.count("Anything to add? (Enter skips) ") == 1
+    assert "What should the agent do? " not in console.shown
+    assert world.calls == [
+        ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "claude"),
+        START_AGENT,
+        ("prompt", "t7", resumed(note, agent="claude")),
+    ]
+
+
+def test_flow_asks_again_at_a_started_branch_someone_else_owns() -> None:
+    world = World(records=[replace(FIX_B_TASK, owner="lee@example.com")])
 
     console = world.flow("fix the login bug", "1", "2", "1", "1", "")
 
-    shown = "\n".join(console.shown)
-    assert "fix/b (task started)" in shown
-    assert "feat/a (task started)" not in shown
+    assert (
+        f"fix/b is owned by lee@example.com, not {OWNER}: "
+        "only its owner resumes its task."
+    ) in console.shown
     assert console.answers == []
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
+
+
+def test_flow_refusing_to_resume_changes_nothing() -> None:
+    world = World(records=[FIX_B_TASK])
+
+    console = world.flow("more", "1", "2", "2", "n")
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+def test_flow_closes_the_tab_when_the_agent_that_resumes_does_not_start() -> None:
+    world = World(records=[FIX_B_TASK], failing={"start_agent"})
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert world.calls == [RESUME_TAB, START_AGENT, CLOSE_TAB]
+    assert console.shown[-1] == "codex did not start: start_agent failed"
+
+
+def test_flow_ctrl_c_while_the_agent_that_resumes_starts_closes_the_tab() -> None:
+    world = World(records=[FIX_B_TASK], interrupting={"start_agent"})
+
+    with pytest.raises(KeyboardInterrupt):
+        world.flow("more", "1", "2", "2", "")
+
+    assert world.calls == [RESUME_TAB, START_AGENT, CLOSE_TAB]
+
+
+def test_flow_shows_the_tabs_that_already_work_in_the_folder_it_resumes_in() -> None:
+    tabs = [
+        FoundTab("tb1", "fix/b", "octo", working=True, own=False),
+        FoundTab("tb2", "shell", "notes", working=False, own=False),
+        FoundTab("tb3", "1", "octo", working=False, own=True),
+    ]
+    world = World(records=[FIX_B_TASK], tabs=tabs)
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    summary = resumed(
+        "more", tabs="fix/b in octo (working), shell in notes, 1 in octo (tk-octo)"
+    )
+    assert summary in console.shown
+    assert console.shown.count("Start? [Y/n] ") == 1
+    assert world.calls == [RESUME_TAB, START_AGENT, ("prompt", "t7", summary)]
+
+
+def test_flow_stops_before_the_summary_when_the_tabs_cannot_be_found() -> None:
+    world = World(records=[FIX_B_TASK], failing={"tabs_in"})
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert console.shown[-1] == "hc: the terminals cannot be read"
+    assert not any(line.startswith("Action: resume_task") for line in console.shown)
+    assert "Start? [Y/n] " not in console.shown
+    assert world.calls == []
+
+
+def test_flow_does_not_resume_a_task_completed_while_the_user_confirmed() -> None:
+    world = World(
+        records=[FIX_B_TASK], records_later=[replace(FIX_B_TASK, status="completed")]
+    )
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert resumed("more") in console.shown
+    assert console.shown[-1] == (
+        "Task tk-octo:fix/b is no longer started: nothing was resumed."
+    )
+    assert world.calls == []
+
+
+def test_flow_does_not_resume_when_the_task_cannot_be_looked_at_again() -> None:
+    world = World(records=[FIX_B_TASK], failing={"records_of_again"})
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert console.shown[-1] == (
+        "The database cannot be used: it follows another ontology"
+    )
+    assert world.calls == []
+
+
+def test_flow_presses_enter_for_a_blocked_agent_that_resumes_on_ack() -> None:
+    world = World(records=[FIX_B_TASK], started_agent=BLOCKED)
+
+    world.flow("more", "1", "2", "2", "", "")
+
+    assert world.calls == [
+        RESUME_TAB,
+        START_AGENT,
+        READ,
+        READ,
+        PRESS_ENTER,
+        WAIT,
+        ("prompt", "t7", resumed("more")),
+    ]
 
 
 def test_flow_marks_a_completed_branch_and_asks_for_another() -> None:
@@ -2227,7 +2382,7 @@ def test_flow_stops_before_the_confirmation_without_an_email() -> None:
 
 
 def test_flow_stops_before_the_branches_when_the_database_is_unusable() -> None:
-    world = World(failing={"tasks_of"})
+    world = World(failing={"records_of"})
 
     console = world.flow("fix the login bug", "1", "1", "1", "")
 
@@ -2593,24 +2748,78 @@ def test_e2e_start_task_alone_asks_what_the_agent_should_do(
     assert task["title"] == "로그인 버그"
 
 
-def test_e2e_started_branch_is_marked_and_cannot_be_started_again(
+def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
     first = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    # The agent of the first start still works in the task folder, in tb8.
+    app_lists(
+        sandbox,
+        app_space(
+            "w1",
+            "octo",
+            tmp_path / "elsewhere",
+            ("tb1", ["t1"], "1"),
+            ("tb8", ["t8"], "feat/a"),
+        ),
+        app_space("w2", "notes", tmp_path / "notes", ("tb2", ["t2"])),
+    )
+    hc_shows(sandbox, "t8", root / "feat-a", status="working")
+    before = recorded(sandbox.database)
+    calls = len(changes(sandbox))
+    summary = "\n".join(
+        [
+            "Action: resume_task",
+            "Object: Task tk-octo:feat/a",
+            "Request: 로그인 버그",
+            "Note: 테스트도 보기",
+            "Space: octo",
+            "Branch: feat/a",
+            "Agent: codex",
+            f"Folder: {root / 'feat-a'}",
+            "Tabs: 1 in octo (tk-octo), feat/a in octo (working)",
+        ]
+    )
 
-    again = tk_octo(sandbox, "/start-task 두 번째 일\n1\n1\n2\n2\n\n")
+    again = tk_octo(sandbox, "/start-task 테스트도 보기\n1\n1\n2\n\n")
 
     assert "(task started)" not in first.stdout
     assert_ended_cleanly(again)
     assert "feat/a (task started)" in again.stdout
-    assert "fix/b (task started)" not in again.stdout
-    assert changes(sandbox)[2] == tab_created(root, "fix-b", "fix/b", "codex")
-    assert {task["task_id"]: task["title"] for task in recorded(sandbox.database)} == {
-        "tk-octo:feat/a": "로그인 버그",
-        "tk-octo:fix/b": "두 번째 일",
-    }
+    assert summary + "\nStart? [Y/n] " in again.stdout
+    assert changes(sandbox)[calls:] == [
+        tab_created(root, "feat-a", "feat/a", "codex"),
+        sent(summary),
+    ]
+    assert recorded(sandbox.database) == before
+    assert last_line(again) == "[+] Resumed Task tk-octo:feat/a with codex in octo."
+
+
+def test_e2e_started_branch_of_someone_else_is_asked_again(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    before = recorded(sandbox.database)
+    git("-C", root / "_base" / "tk-octo", "config", "user.email", "lee@example.com")
+    calls = len(changes(sandbox))
+
+    again = tk_octo(sandbox, "/start-task 두 번째 일\n1\n1\n")
+
+    assert_ended_cleanly(again)
+    assert (
+        f"feat/a is owned by {OWNER}, not lee@example.com: "
+        "only its owner resumes its task."
+    ) in again.stdout
+    # The line chooser asks again with its prompt, not with the list.
+    refusal = again.stdout.index("only its owner resumes its task.")
+    assert "Choose [1-3]: " in again.stdout[refusal:]
+    assert "Start? [Y/n] " not in again.stdout
+    assert recorded(sandbox.database) == before
+    assert len(changes(sandbox)) == calls
 
 
 def the_agent_tab_is_listed(sandbox: "Sandbox", tmp_path: Path, root: Path) -> None:
@@ -3452,7 +3661,7 @@ def test_tasks_database_behind_a_folder_that_cannot_be_entered_is_a_reason(
     monkeypatch.setenv("TK_OCTO_DB", str(locked / "octo.db"))
     try:
         with pytest.raises(Failed) as failed:
-            TaskDatabase().tasks_of("tk-octo")
+            TaskDatabase().records_of("tk-octo")
     finally:
         locked.chmod(0o700)
 

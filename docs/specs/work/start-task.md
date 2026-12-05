@@ -1,6 +1,6 @@
 # `/start-task`: 작업 시작하기
 
-message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나에서 coding agent 를 시작하고, 그 일을 ontology 의 `Task` 로 기록한다. 할 일은 사용자가 쓰거나, coding agent 가 project 를 읽고 제안한 일 가운데서 고른다 (아래 "제안받기" 절). 코드는 `src/tk_octo/work/` 에 있다.
+message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나에서 coding agent 를 시작하고, 그 일을 ontology 의 `Task` 로 기록한다. 할 일은 사용자가 쓰거나, coding agent 가 project 를 읽고 제안한 일 가운데서 고른다 (아래 "제안받기" 절). 사용자가 시작한 Task 의 branch 를 고르면 그 Task 를 이어서 시작한다 (아래 "이어서 시작하기" 절). 코드는 `src/tk_octo/work/` 에 있다.
 
 ## 필요한 것
 
@@ -22,7 +22,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 1. **space**: Herdr.app 의 space 를 모두 Herdr.app 의 순서대로 `[<project>] <space 이름>` 으로 보인다 (`[tk-octo] octo`). branch 는 보이지 않는다: 같은 task 폴더에서 일하는 space 들도 이름으로 구별되고, branch 는 3번에서 고른다. project 가 아닌 space 는 `[-] <space 이름>` 이다. 그것을 고르면 `<space> is not a workbranch project: choose a space that works in a folder of one.` 을 보이고 다시 묻는다.
 2. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다. 없으면 이유를 보이고 멈춘다.
    - **할 일을 정하는 길**: 명령 뒤에 할 일을 쓰지 않았으면 제목 `What to do:` 아래 `Write it` 와 `Ask an agent` 가운데 고른다. 앞의 것은 아래 3–7번 그대로이고, 뒤의 것은 "제안받기" 절로 간다. 할 일을 썼으면 묻지 않고 3번으로 간다.
-3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)` 이고 고르면 `<branch> already has a task: choose another.`, completed 면 `(task completed)` 이고 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다.
+3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)`, completed 면 `(task completed)` 다. completed branch 를 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다. started branch 는 그 Task 의 owner 가 고르면 "이어서 시작하기" 절로 가고, owner 가 아니면 `<branch> is owned by <owner>, not <email>: only its owner resumes its task.` 를 보이고 다시 묻는다.
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
 6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
@@ -40,7 +40,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 묻는 자리에서 Ctrl+C, 입력 끝, 거절은 `Cancelled.` 를 보이고 message 창으로 돌아간다. 상태를 바꾸는 바깥 명령과 DB 쓰기는 한 번도 일어나지 않는다.
 
-확인하면 아래 순서로 실행하고, 끝에 `Started Task <key> with <agent> in <space>.` 를 보인다.
+확인하면 아래 순서로 실행하고, 끝에 `Started Task <key> with <agent> in <space>.` 를 보인다. 이어서 시작하기는 1번과 4번을 건너뛰고 끝에 `Resumed Task <key> with <agent> in <space>.` 를 보인다.
 
 1. 새 branch 면 `workbranch add` 로 만든다. 실패하면 `Creating <branch> failed: <이유>` 를 보이고 멈춘다. workbranch 가 폴더를 만든 뒤에 실패했으면 (설정한 setup 명령 등) 그 폴더가 생겼다는 것과, workbranch 로 마무리한 뒤 목록에서 그 branch 를 고르라는 안내를 덧붙인다.
 2. 그 space 에 tab 을 연다. 이름은 branch, 작업 폴더는 task 폴더이고, focus 는 옮기지 않는다. tab 은 agent 를 바로 실행한다 (`codex` 는 `codex --no-daemon`). 실패하면 `No tab was opened: <이유>`.
@@ -49,6 +49,31 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
    agent 를 기다리거나 Task 를 기록하는 동안 Ctrl+C 를 누르면 tab 을 닫고 message 창으로 돌아간다 (`/start-task was interrupted.`).
 5. summary 를 agent 에 한 메시지로 보낸다 (아래 절).
+
+## 이어서 시작하기
+
+branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면, 그 Task 를 이어서 시작한다. 쓰던 tab 을 닫았거나 같은 branch 에 agent 를 하나 더 붙일 때 쓴다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
+
+1. **agent**: 위 흐름의 5번과 같이 고른다. Task 의 agent 와 달라도 된다.
+2. **덧붙일 말**: 명령 뒤에 쓴 글이다. 없으면 `Anything to add? (Enter skips) ` 로 한 번 묻고, 비었거나 공백뿐이면 덧붙일 말이 없다. 다시 묻지 않는다.
+3. **tab**: 그 branch 의 task 폴더에서 이미 일하는 tab 을 `/complete-task` 와 같은 규칙으로 찾는다 (`docs/specs/work/complete-task.md` 의 닫을 tab). 찾기가 실패하면 이유 한 줄을 보이고 멈춘다. tab 이 있어도 막지 않는다.
+4. **summary**: 아래 줄을 보이고 `Start?` 로 확인을 묻는다. 확인 화면과 agent 에 보내는 message 가 같다. 확인 질문은 이것 하나다.
+
+   ```text
+   Action: resume_task
+   Object: Task <project>:<branch>
+   Request: <Task 의 title>
+   Note: <덧붙일 말>          덧붙일 말이 없으면 이 줄이 없다
+   Space: <space>
+   Branch: <branch>
+   Agent: <agent>
+   Folder: <task 폴더>
+   Tabs: <tab> in <space>, …   없으면 none
+   ```
+
+   agent 가 일하는 중인 tab 에는 ` (working)`, tk-octo 가 도는 tab 에는 ` (tk-octo)` 가 붙는다. 이어서 시작하기는 tab 을 닫지 않는다.
+
+그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다. 확인을 기다리는 사이 Task 가 끝났을 수 있으므로, tab 을 열기 전에 Task 를 다시 읽는다. 더는 started 가 아니면 `Task <key> is no longer started: nothing was resumed.` 를, 다시 읽기가 실패하면 그 이유를 보이고 아무것도 바꾸지 않는다.
 
 ## 제안받기
 
@@ -124,6 +149,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 |---|---|
 | `flow/` | 흐름이 함께 쓰는 것. class 마다 파일 하나 (`docs/specs/core/project.md` 의 코드 배치) 이고 `flow/__init__.py` 가 모두 다시 내보낸다: 예외 (`Cancelled`, `Failed`), 타입 (`Space`, `Branch`, `Project`, `Tab`, `FoundTab`, `Agent`, `TaskRecord`, `Suggestion`), Protocol 일곱 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`, `Advisors`). `asking.py` 의 고르기 (`choose`) 와 확인 (`confirm`) 은 console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
 | `start_task.py` | `/start-task` 흐름. `flow` 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
+| `resume.py` | 이어서 시작하기에서 확인하는 것과 그 summary, 이미 열린 tab 의 표시 (`Resume`) |
 | `complete_task.py` | `/complete-task` 흐름 (`docs/specs/work/complete-task.md`). 같은 규칙을 따른다 |
 | `herdr.py` | Herdr.app (`herdr-app`, `hc`) |
 | `herdr_terminal.py` | `herdr.py` 가 읽는 terminal 하나의 폴더와 agent 상태 (`HerdrTerminal`) |

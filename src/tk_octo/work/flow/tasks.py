@@ -1,6 +1,6 @@
 """The record of the tasks."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Protocol
 
 from tk_octo.work.flow.task_record import TaskRecord
@@ -11,13 +11,6 @@ class Tasks(Protocol):
 
     def agents(self) -> Sequence[str]:
         """Return the kinds of coding agent a task can be started with."""
-        ...
-
-    def tasks_of(self, project: str) -> Mapping[str, str]:
-        """Return the status of the task of each branch of ``project`` that has one.
-
-        Raises ``Failed`` when the record cannot be used.
-        """
         ...
 
     def start(
