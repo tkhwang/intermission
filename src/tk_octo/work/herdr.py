@@ -132,10 +132,12 @@ class Herdr:
     def spaces(self) -> list[Space]:
         """Return every space, with the folders that tell which project it is.
 
-        The folder each of its terminals is in now comes first, then the folder
-        the space was made with, which Herdr does not change when its terminals
-        move. A space on another machine has folders of that machine, so none
-        is given for it.
+        These are the folders its terminals are in now. Only a space none of
+        whose terminals tells its folder gets the folder it was made with:
+        Herdr takes that from the space in focus when it is made, and does not
+        change it when the terminals move, so it can name another project. A
+        space on another machine has folders of that machine, so none is given
+        for it.
         """
         window = _app("ls")
         with reading("herdr-app"):
@@ -148,7 +150,7 @@ class Herdr:
                             looked = _look(terminal["terminal"])
                             if looked is not None and looked.folder is not None:
                                 folders.append(looked.folder)
-                    if space.get("folder"):
+                    if not folders and space.get("folder"):
                         folders.append(Path(space["folder"]))
                 found.append(
                     Space(space["id"], space["name"], tuple(dict.fromkeys(folders)))

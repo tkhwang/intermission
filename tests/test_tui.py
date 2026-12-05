@@ -16,7 +16,7 @@ from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 
 from tk_octo import cli, tui
-from tk_octo.tui import PROMPT, Entry, Screen, coloured, matches
+from tk_octo.tui import PROMPT, Entry, Screen, choice_title, coloured, matches
 from tk_octo.work import Cancelled
 from tk_octo.work.flow import Chooser, Teller, Tone
 
@@ -481,3 +481,11 @@ def test_the_line_of_a_wait_fits_the_terminal() -> None:
     assert cut.endswith("… ⏳ 0:42")
     plain = cut.replace("\x1b[1;36m", "").replace("\x1b[0m", "")
     assert get_cwidth(plain) <= 23
+
+
+def test_choice_title_starts_with_the_mark_of_information() -> None:
+    assert choice_title("Spaces:") == [
+        ("class:mark.info", "[*]"),
+        ("", " Spaces:"),
+        ("class:help", "  Esc to cancel"),
+    ]
