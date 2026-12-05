@@ -3,12 +3,12 @@
 import json
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from tk_octo.work import suggest_prompt
 from tk_octo.work._process import INTERRUPTED, CommandFailed, run
-from tk_octo.work.flow import Cancelled, Project, Suggestion, TaskRecord
+from tk_octo.work.flow import Cancelled, Project, Suggestion, SuggestionContext
 
 
 class Codex:
@@ -30,8 +30,7 @@ class Codex:
     def suggest(
         self,
         project: Project,
-        tasks: Sequence[TaskRecord],
-        commits: Mapping[Path, Sequence[str]],
+        context: SuggestionContext,
     ) -> list[Suggestion]:
         """Ask Codex what to start next in ``project``, reading only.
 
@@ -70,10 +69,17 @@ class Codex:
                 str(answer),
                 "-C",
                 str(project.base),
-                suggest_prompt.prompt(project, tasks, commits, self.task_types),
+                # "-": the prompt is on the input, since with backlogs it can
+                # outgrow the length an argument may have.
+                "-",
             ]
             try:
-                run(command, timeout=self.timeout, cwd=project.base)
+                run(
+                    command,
+                    timeout=self.timeout,
+                    cwd=project.base,
+                    given=suggest_prompt.prompt(project, context, self.task_types),
+                )
             except CommandFailed as failed:
                 if failed.code == INTERRUPTED:
                     raise Cancelled from None

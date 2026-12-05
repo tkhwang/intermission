@@ -1,11 +1,10 @@
 """The coding agents that can suggest work, by their kind."""
 
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 from tk_octo.work.claude import Claude
 from tk_octo.work.codex import Codex
-from tk_octo.work.flow import Project, Suggestion, TaskRecord
+from tk_octo.work.flow import Project, Suggestion, SuggestionContext
 
 
 class AdvisorSet:
@@ -31,8 +30,7 @@ class AdvisorSet:
         self,
         kind: str,
         project: Project,
-        tasks: Sequence[TaskRecord],
-        commits: Mapping[Path, Sequence[str]],
+        context: SuggestionContext,
     ) -> Sequence[Suggestion]:
         """Ask the agent of ``kind`` what to start next in ``project``."""
-        return self.advisors[kind].suggest(project, tasks, commits)
+        return self.advisors[kind].suggest(project, context)

@@ -66,12 +66,18 @@ def _failure(name: str, done: subprocess.CompletedProcess[str]) -> CommandFailed
 
 
 def run(
-    command: Sequence[str], *, timeout: float = TIMEOUT, cwd: Path | None = None
+    command: Sequence[str],
+    *,
+    timeout: float = TIMEOUT,
+    cwd: Path | None = None,
+    given: str | None = None,
 ) -> str:
     """Run ``command`` and return what it printed.
 
     ``command`` is the name of the command and its arguments, each passed on as
-    it is, in folder ``cwd`` (default: the current one). Raises
+    it is, in folder ``cwd`` (default: the current one). ``given`` is written
+    to its standard input, which is otherwise empty: unlike an argument, it has
+    no length limit. Raises
     ``CommandFailed`` when the command cannot be started, does not
     finish within ``timeout`` seconds, is interrupted with Ctrl+C, or exits with
     an error.
@@ -80,7 +86,8 @@ def run(
     try:
         done = subprocess.run(
             command,
-            stdin=subprocess.DEVNULL,
+            input=given,
+            stdin=subprocess.DEVNULL if given is None else None,
             capture_output=True,
             encoding="utf-8",
             errors="replace",

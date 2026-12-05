@@ -22,7 +22,7 @@ REAL_PATH = os.environ.get("PATH", os.defpath)
 # several replies were prepared for the same start, each call takes the next one
 # and the last one stays. A reply may also write files whose paths the call
 # gives, each after the option the reply names, and keep a copy of files it
-# was given.
+# was given. What it read on its standard input is recorded too.
 FAKE_COMMAND = """\
 import json
 import os
@@ -51,6 +51,8 @@ with (command.parent / "calls.jsonl").open("a", encoding="utf-8") as calls:
     calls.write(json.dumps(call) + "\\n")
 with (command.parent / "folders.jsonl").open("a", encoding="utf-8") as folders:
     folders.write(json.dumps(os.getcwd()) + "\\n")
+with (command.parent / "inputs.jsonl").open("a", encoding="utf-8") as inputs:
+    inputs.write(json.dumps(sys.stdin.read()) + "\\n")
 replies = [one for one in read("replies.jsonl") if starts_with(call, one["start"])]
 if not replies:
     sys.exit(f"fake {command.name}: no reply was prepared for {call[1:]}")
@@ -175,6 +177,14 @@ class Sandbox:
     def calls(self) -> list[list[str]]:
         """Return each call the fake commands got: its name, then its arguments."""
         log = self.commands / "calls.jsonl"
+        if not log.exists():
+            return []
+        lines = log.read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    def inputs(self) -> list[str]:
+        """Return what each call of a fake command read on its input, in order."""
+        log = self.commands / "inputs.jsonl"
         if not log.exists():
             return []
         lines = log.read_text(encoding="utf-8").splitlines()

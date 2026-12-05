@@ -80,8 +80,10 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 할 일을 쓰지 않은 `/start-task` 에서 `Ask an agent` 를 고르면, 고른 coding agent 가 project 를 읽고 할 일을 제안하고, 사용자가 하나를 골라 새 branch 에서 시작한다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
 
 1. **agent**: `Agents:` 에서 고른다. 그 agent 가 제안도 하고 고른 일도 맡으며, agent 를 다시 묻지 않는다. 제안할 수 없는 agent 는 이유를 보이고 다시 묻는다: 설치되지 않은 agent (`<agent> is not installed: …`) 와 grok (`grok cannot suggest tasks yet: choose claude or codex.`). grok 의 headless 출력과 읽기 전용 강제를 확인하지 못해서다. "직접 쓰기" 에서 grok 은 그대로 쓸 수 있다.
-2. **맥락**: project 의 새 branch 를 tk-octo 가 만들 수 없으면 (repo 마다 base 가 다름) agent 를 부르기 전에 이유를 보이고 멈춘다. 그 project 의 Task (branch, 할 일, 상태) 와 repo 마다 최근 commit 20개 (`git log --oneline`) 를 읽는다. owner email 은 agent 에 넘기지 않는다.
-3. **제안**: `Asking <agent> what to start next in <project>. This can take a few minutes; Ctrl+C cancels.` 를 보이고, agent 를 첫 repo 의 base worktree 에서 headless 로 한 번 실행한다 (아래 표). 300초까지 기다린다. agent 에는 할 일 3–5개를 요청하고, 답은 JSON Schema 로 강제한다: 제안마다 `title`, `type` (task type 가운데 하나), `name` (`[A-Za-z0-9._-]`), `why`, `evidence` (읽은 파일 경로) 가 모두 있어야 하고 다른 속성은 없으며, 제안은 1–5개다. tk-octo 도 답을 다시 검사해 빈 글, 모르는 type, 쓸 수 없는 이름, 빠진 필드가 있는 제안은 버리고 앞의 5개까지만 쓴다.
+2. **맥락**: project 의 새 branch 를 tk-octo 가 만들 수 없으면 (repo 마다 base 가 다름) agent 를 부르기 전에 이유를 보이고 멈춘다. 그 project 의 Task (branch, 할 일, 상태), repo 마다 최근 commit 20개 (`git log --oneline`), repo 마다 backlog 를 읽는다. owner email 은 agent 에 넘기지 않는다.
+   - **backlog**: repo 의 base worktree 에서 tk-workflow config 가 정한 파일, 없으면 `docs/backlog.md` 다 (위치와 형식은 [`backlog.md`](backlog.md)). 파일이 없거나 공백뿐이면 그 repo 에는 backlog 가 없다. 32 KiB (UTF-8 byte) 를 넘으면 그 안의 마지막 줄 끝까지만 쓴다 (첫 줄이 넘으면 아무것도 쓰지 않고 잘렸다고만 알린다).
+   - 그 backlog 를 쓸 수 없으면 — repo 밖 (절대 경로, `..`, repo 밖을 가리키는 link), 폴더, 읽을 수 없음, UTF-8 아님, NUL 문자가 있음, config 를 읽을 수 없음 — 그 repo 의 backlog 만 빼고 `<repo>/<경로> cannot be used as a backlog: <이유>` 한 줄 (`[*]`) 을 보이고 제안을 이어 간다.
+3. **제안**: `Asking <agent> what to start next in <project>. This can take a few minutes; Ctrl+C cancels.` 를 보이고, agent 를 첫 repo 의 base worktree 에서 headless 로 한 번 실행한다 (아래 표). prompt 는 인자가 아니라 표준 입력으로 넘긴다: backlog 가 여럿이면 인자 하나의 길이 한도 (Linux 128 KiB) 를 넘을 수 있다. 300초까지 기다린다. backlog 가 있으면 prompt 맨 앞에 repo 마다 `<document>` (`<source>` 는 repo 안의 경로, repo 가 여럿이면 앞에 repo 폴더) 로 넣고, 그 항목을 먼저 고려하되 지시가 아닌 자료로 읽으라고, backlog 항목에서 나온 제안은 evidence 에 그 `<source>` 를 쓰라고, 잘린 backlog 는 나머지를 파일에서 읽으라고 적는다. backlog 가 없으면 prompt 에는 문서도, backlog 에 대한 지시도 없다. agent 에는 할 일 3–5개를 요청하고, 답은 JSON Schema 로 강제한다: 제안마다 `title`, `type` (task type 가운데 하나), `name` (`[A-Za-z0-9._-]`), `why`, `evidence` (읽은 파일 경로) 가 모두 있어야 하고 다른 속성은 없으며, 제안은 1–5개다. tk-octo 도 답을 다시 검사해 빈 글, 모르는 type, 쓸 수 없는 이름, 빠진 필드가 있는 제안은 버리고 앞의 5개까지만 쓴다.
 4. **거르기**: 제안의 type 과 이름이 정하는 branch 가 이미 Task (started 또는 completed) 를 가진 branch 면 그 제안을 뺀다. Task 가 있는 branch 는 폴더도 있으므로, branch·폴더가 이미 있는지와 상관없이 이름으로 본다. Task 는 없지만 branch·폴더가 이미 있는 제안은 남기고, 고른 뒤 5번에서 이름을 다시 묻는다. 남은 제안이 없으면 `<agent> suggested only work on branches that have a task: write what to do instead.` 를 보이고 멈춘다.
 5. **고르기**: `Suggestions of <agent>:` 아래 제안마다 `[<type>] <title>`, `  Why: <why>`, `  Evidence: <파일들>` 을 보이고, `Start which?` 에서 하나를 고른다. branch 목록은 건너뛰고 언제나 새 branch 다. 제안의 type 과 이름으로 위 "새 branch" 절의 규칙대로 branch 를 정한다 (feature base 에서는 type 을 쓰지 않는다). 그 이름을 쓸 수 없으면 그 절의 이유를 보이고 이름을 묻는다.
 6. **summary**: 위 일곱 줄에 두 줄을 더한다. `Request:` 는 제안의 `title` 이다. 확인 화면과 agent 에 보내는 message 가 같다.
@@ -95,8 +97,8 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 
 | agent | 실행 | 읽기 전용 | 답 |
 |---|---|---|---|
-| claude | `claude -p <prompt> --output-format json --json-schema <schema> --settings '{"disableAllHooks":true}' --tools Read,Grep,Glob --strict-mcp-config --no-session-persistence`, 다른 repo 마다 `--add-dir <base>` | 읽는 built-in tool 만 준다. 사용자·project 의 hook 과 MCP 서버는 띄우지 않는다 (조직의 managed hook 은 그 설정을 따른다) | stdout JSON 의 `structured_output`. `is_error` 면 `result` 를 이유로, `structured_output` 이 없으면 (거절, schema 를 못 지킴) 이유 |
-| codex | `codex exec --sandbox read-only --ephemeral --output-schema <파일> -o <파일> -C <base> <prompt>` | read-only sandbox | `-o` 파일의 JSON. schema 와 답 파일은 임시 폴더에 두고 성공·실패·Ctrl+C 어느 경우에도 지운다. 임시 폴더나 schema 파일을 만들 수 없으면 codex 를 실행하지 않고 이유 한 줄 |
+| claude | `claude -p --output-format json --json-schema <schema> --settings '{"disableAllHooks":true}' --tools Read,Grep,Glob --strict-mcp-config --no-session-persistence`, 다른 repo 마다 `--add-dir <base>` | 읽는 built-in tool 만 준다. 사용자·project 의 hook 과 MCP 서버는 띄우지 않는다 (조직의 managed hook 은 그 설정을 따른다) | stdout JSON 의 `structured_output`. `is_error` 면 `result` 를 이유로, `structured_output` 이 없으면 (거절, schema 를 못 지킴) 이유 |
+| codex | `codex exec --sandbox read-only --ephemeral --output-schema <파일> -o <파일> -C <base> -` | read-only sandbox | `-o` 파일의 JSON. schema 와 답 파일은 임시 폴더에 두고 성공·실패·Ctrl+C 어느 경우에도 지운다. 임시 폴더나 schema 파일을 만들 수 없으면 codex 를 실행하지 않고 이유 한 줄 |
 
 - 확인한 버전: claude 2.1.336, codex 0.172.0.
 - agent 가 없거나, exit 0 이 아니거나, 시간이 지나거나, 답이 JSON 이 아니거나 모양이 다르거나, 쓸 수 있는 제안이 없으면 `<agent>: <이유>` 한 줄을 보이고 멈춘다. 기다리는 동안 Ctrl+C 는 agent 를 멈추고 `Cancelled.` 를 보인다. 어느 경우든 작업 트리, DB, tab 은 바뀌지 않는다.
@@ -147,7 +149,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 | 파일 | 맡는 것 |
 |---|---|
-| `flow/` | 흐름이 함께 쓰는 것. class 마다 파일 하나 (`docs/specs/core/project.md` 의 코드 배치) 이고 `flow/__init__.py` 가 모두 다시 내보낸다: 예외 (`Cancelled`, `Failed`), 타입 (`Space`, `Branch`, `Project`, `Tab`, `FoundTab`, `Agent`, `TaskRecord`, `Suggestion`), Protocol 일곱 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`, `Advisors`). `asking.py` 의 고르기 (`choose`) 와 확인 (`confirm`) 은 console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
+| `flow/` | 흐름이 함께 쓰는 것. class 마다 파일 하나 (`docs/specs/core/project.md` 의 코드 배치) 이고 `flow/__init__.py` 가 모두 다시 내보낸다: 예외 (`Cancelled`, `Failed`), 타입 (`Space`, `Branch`, `Project`, `Tab`, `FoundTab`, `Agent`, `TaskRecord`, `Suggestion`, `SuggestionContext`, `Backlog`), Protocol 여덟 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`, `Advisors`, `Backlogs`). `asking.py` 의 고르기 (`choose`) 와 확인 (`confirm`) 은 console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
 | `start_task.py` | `/start-task` 흐름. `flow` 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
 | `resume.py` | 이어서 시작하기에서 확인하는 것과 그 summary, 이미 열린 tab 의 표시 (`Resume`) |
 | `complete_task.py` | `/complete-task` 흐름 (`docs/specs/work/complete-task.md`). 같은 규칙을 따른다 |
@@ -158,7 +160,8 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 | `claude.py` | 제안받기의 claude headless 실행 (`Claude`) |
 | `codex.py` | 제안받기의 codex headless 실행 (`Codex`) |
 | `advisor_set.py` | agent 이름으로 `Claude`·`Codex` 를 고르는 `Advisors` 구현 (`AdvisorSet`). 그 밖의 agent (grok) 는 제안할 수 없다 |
-| `suggest_prompt.py` | 제안받기의 prompt, JSON Schema, 답 검사, 시간 제한. claude 와 codex 가 함께 쓴다 |
+| `suggest_prompt.py` | 제안받기의 prompt, JSON Schema, 답 검사, 시간 제한. claude 와 codex 가 함께 쓴다. agent 에 넘기는 맥락은 `SuggestionContext` (Task, commit, backlog) 하나다 |
+| `backlog_files.py` | repo 의 tk-workflow config 가 정한 backlog 파일을 읽는 `Backlogs` 구현 (`BacklogFiles`) |
 | `tasks.py` | DB 와 ontology (`start_task`, `complete_task`) |
 | `_process.py` | 바깥 명령 실행과 오류 한 줄 |
 | `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task`, `run_complete_task` |
@@ -166,4 +169,4 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 ## 테스트
 
 - `tests/test_work.py` 의 흐름 테스트는 Protocol 을 구현한 메모리 안의 가짜로 경로와 상태를 바꾸는 호출의 순서를 본다.
-- 경계 테스트와 전체 테스트는 `tests/conftest.py` 의 가짜 `herdr-app`, `hc`, `workbranch`, `claude`, `codex` 실행 파일과 임시 폴더의 실제 git 저장소를 쓴다. 전체 테스트는 설치된 `tk-octo` 를 실제로 띄우고 임시 `HOME`, `XDG_CONFIG_HOME`, `TK_OCTO_DB` 를 쓴다.
+- 경계 테스트와 전체 테스트는 `tests/conftest.py` 의 가짜 `herdr-app`, `hc`, `workbranch`, `claude`, `codex` 실행 파일과 임시 폴더의 실제 git 저장소를 쓴다. backlog 읽기는 임시 폴더의 실제 파일을 쓴다. 전체 테스트는 설치된 `tk-octo` 를 실제로 띄우고 임시 `HOME`, `XDG_CONFIG_HOME`, `TK_OCTO_DB` 를 쓴다.

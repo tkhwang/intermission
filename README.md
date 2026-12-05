@@ -49,7 +49,7 @@ At a terminal the window looks like Claude Code's: a framed input box with a lin
 When you type nothing after `/start-task`, tk-octo asks how to say what to do, after the space: write it yourself, or have an agent suggest it. To have it suggested:
 
 1. Choose the agent: claude or codex. It suggests the work and then does the one you choose. grok cannot suggest work yet; choosing it tells you why and asks again.
-2. The agent reads the project once, without changing anything: its code and documents, its recent commits and its tasks. It answers with three to five things to start, each with why and the files that show it. This can take a few minutes; Ctrl+C cancels.
+2. The agent reads the project once, without changing anything: its code and documents, its recent commits, its tasks and its backlog. The backlog is the file of work planned for later (`docs/backlog.md`, or where the repository's `docs/agents/tk-workflow.md` names it); the agent weighs its items first and cites the backlog in the evidence of the work it takes from it. It answers with three to five things to start, each with why and the files that show it. This can take a few minutes; Ctrl+C cancels.
 3. Choose one. It always starts on a new branch, named from the suggestion (`fix/login-retry`); if that name cannot be used, tk-octo asks for another. Work on a branch that already has a task is left out.
 4. Read the summary, now with `Why:` and `Evidence:` lines, and confirm it. The agent gets the same summary.
 

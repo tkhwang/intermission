@@ -2,12 +2,11 @@
 
 import json
 import shutil
-from collections.abc import Mapping, Sequence
-from pathlib import Path
+from collections.abc import Sequence
 
 from tk_octo.work import suggest_prompt
 from tk_octo.work._process import INTERRUPTED, CommandFailed, run
-from tk_octo.work.flow import Cancelled, Project, Suggestion, TaskRecord
+from tk_octo.work.flow import Cancelled, Project, Suggestion, SuggestionContext
 
 # The tools Claude may use while it suggests: they read files and change none.
 READ_ONLY_TOOLS = "Read,Grep,Glob"
@@ -36,8 +35,7 @@ class Claude:
     def suggest(
         self,
         project: Project,
-        tasks: Sequence[TaskRecord],
-        commits: Mapping[Path, Sequence[str]],
+        context: SuggestionContext,
     ) -> list[Suggestion]:
         """Ask Claude what to start next in ``project``, reading only.
 
@@ -46,10 +44,11 @@ class Claude:
         the project and no MCP server run. Raises ``Cancelled`` on Ctrl+C,
         and ``Failed`` when Claude gives no suggestion that can be used.
         """
+        # The prompt goes on the input: with backlogs it can outgrow the length
+        # an argument may have.
         command = [
             "claude",
             "-p",
-            suggest_prompt.prompt(project, tasks, commits, self.task_types),
             "--output-format",
             "json",
             "--json-schema",
@@ -65,7 +64,12 @@ class Claude:
         for base in project.bases[1:]:
             command += ["--add-dir", str(base)]
         try:
-            printed = run(command, timeout=self.timeout, cwd=project.base)
+            printed = run(
+                command,
+                timeout=self.timeout,
+                cwd=project.base,
+                given=suggest_prompt.prompt(project, context, self.task_types),
+            )
         except CommandFailed as failed:
             if failed.code == INTERRUPTED:
                 raise Cancelled from None

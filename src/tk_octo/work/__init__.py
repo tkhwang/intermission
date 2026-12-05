@@ -3,11 +3,13 @@
 ``start_task`` and ``complete_task`` hold the flows. This module runs them on
 the real tools: herdr for the spaces and tabs of the agents, workbranch for the
 branches they work on, git for who owns the work, the tk-octo database for the
-record of the tasks, and the coding agents that suggest work to start.
+record of the tasks, and the coding agents that suggest work to start, told
+the backlog files of the repositories.
 """
 
 from tk_octo.work import complete_task, start_task
 from tk_octo.work.advisor_set import AdvisorSet
+from tk_octo.work.backlog_files import BacklogFiles
 from tk_octo.work.claude import Claude
 from tk_octo.work.codex import Codex
 from tk_octo.work.flow import Cancelled, Console
@@ -29,6 +31,7 @@ def run_start_task(request: str, console: Console) -> None:
         accounts=Git(),
         tasks=TaskDatabase(),
         advisors=AdvisorSet({"claude": Claude(TASK_TYPES), "codex": Codex(TASK_TYPES)}),
+        backlogs=BacklogFiles(),
     )
 
 

@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import warnings
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -29,19 +29,28 @@ from prompt_toolkit.output import DummyOutput
 
 from tk_octo.ontology import Actor, Engine, open_engine
 from tk_octo.tui import Screen
-from tk_octo.work import Cancelled, complete_task, run_start_task, start_task
+from tk_octo.work import (
+    Cancelled,
+    complete_task,
+    run_start_task,
+    start_task,
+    suggest_prompt,
+)
 from tk_octo.work._process import CommandFailed, run
 from tk_octo.work.advisor_set import AdvisorSet
+from tk_octo.work.backlog_files import LIMIT, BacklogFiles
 from tk_octo.work.claude import Claude
 from tk_octo.work.codex import Codex
 from tk_octo.work.flow import (
     Agent,
+    Backlog,
     Branch,
     Failed,
     FoundTab,
     Project,
     Space,
     Suggestion,
+    SuggestionContext,
     Tab,
     TaskRecord,
     Teller,
@@ -1270,6 +1279,352 @@ def test_git_recent_commits_of_a_folder_that_is_gone_is_a_reason(
     assert "\n" not in str(failed.value)
 
 
+TWO_ITEMS = (
+    "## WORK\n"
+    "- Retry the login when the token expired — users lose work · from: WORK004\n"
+    "- Keep the input history between sessions — asked twice · from: CORE002\n"
+)
+
+
+def backlog_repo(tmp_path: Path, config: str | None = None) -> Path:
+    """Return the base of a repository, with ``config`` as its tk-workflow config."""
+    base = tmp_path / "tk-octo"
+    base.mkdir()
+    if config is not None:
+        (base / "docs" / "agents").mkdir(parents=True)
+        (base / "docs" / "agents" / "tk-workflow.md").write_text(config, "utf-8")
+    return base
+
+
+def write(path: Path, text: str | bytes) -> None:
+    """Write ``text`` to ``path``, making its folders."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_text(text, "utf-8")
+
+
+def test_backlog_without_a_config_is_docs_backlog_md(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", TWO_ITEMS)
+
+    assert BacklogFiles().backlog_of(base) == Backlog("docs/backlog.md", TWO_ITEMS)
+
+
+def test_backlog_is_where_the_config_names_it_under_docs(tmp_path: Path) -> None:
+    base = backlog_repo(
+        tmp_path,
+        "# tk-workflow config\n\n## Docs\n"
+        "- intents: docs/intents/\n"
+        "- backlog: plans/later.md        # what to do later\n",
+    )
+    write(base / "plans" / "later.md", TWO_ITEMS)
+    write(base / "docs" / "backlog.md", "- not this one\n")
+
+    assert BacklogFiles().backlog_of(base) == Backlog("plans/later.md", TWO_ITEMS)
+
+
+def test_backlog_follows_the_docs_home_of_the_config(tmp_path: Path) -> None:
+    base = backlog_repo(
+        tmp_path,
+        "## Layout\n- docs home: web    # docs of the web app\n\n"
+        "## Docs\n- backlog: docs/backlog.md\n",
+    )
+    write(base / "web" / "docs" / "backlog.md", TWO_ITEMS)
+
+    backlog = BacklogFiles().backlog_of(base)
+
+    assert backlog == Backlog("web/docs/backlog.md", TWO_ITEMS)
+
+
+def test_backlog_line_outside_the_docs_section_is_not_read(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path, "## Notes\n- backlog: plans/later.md\n")
+    write(base / "plans" / "later.md", "- not this one\n")
+    write(base / "docs" / "backlog.md", TWO_ITEMS)
+
+    assert BacklogFiles().backlog_of(base) == Backlog("docs/backlog.md", TWO_ITEMS)
+
+
+def test_backlog_that_is_missing_or_blank_is_none(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+
+    assert BacklogFiles().backlog_of(base) is None
+    write(base / "docs" / "backlog.md", " \n\n\t\n")
+    assert BacklogFiles().backlog_of(base) is None
+
+
+@pytest.mark.parametrize(
+    "named", ["/etc/hosts", "../outside.md", "docs/../../outside.md"]
+)
+def test_backlog_outside_the_repository_is_a_reason(tmp_path: Path, named: str) -> None:
+    base = backlog_repo(tmp_path, f"## Docs\n- backlog: {named}\n")
+    write(tmp_path / "outside.md", TWO_ITEMS)
+
+    with pytest.raises(Failed) as failed:
+        BacklogFiles().backlog_of(base)
+
+    assert str(failed.value).endswith(
+        "cannot be used as a backlog: it is outside the repository."
+    )
+    assert str(failed.value).startswith("tk-octo/")
+
+
+def test_backlog_linked_outside_the_repository_is_a_reason(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    write(tmp_path / "outside.md", TWO_ITEMS)
+    (base / "docs").mkdir()
+    (base / "docs" / "backlog.md").symlink_to(tmp_path / "outside.md")
+
+    with pytest.raises(Failed) as failed:
+        BacklogFiles().backlog_of(base)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/backlog.md cannot be used as a backlog: "
+        "it is outside the repository."
+    )
+
+
+def test_backlog_that_is_a_folder_is_a_reason(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    (base / "docs" / "backlog.md").mkdir(parents=True)
+
+    with pytest.raises(Failed) as failed:
+        BacklogFiles().backlog_of(base)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/backlog.md cannot be used as a backlog: it is a folder."
+    )
+
+
+def test_backlog_that_is_not_utf8_is_a_reason(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", "- caf\u00e9\n".encode("latin-1"))
+
+    with pytest.raises(Failed) as failed:
+        BacklogFiles().backlog_of(base)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/backlog.md cannot be used as a backlog: it is not UTF-8 text."
+    )
+
+
+def test_backlog_of_only_blanks_longer_than_the_limit_is_none(
+    tmp_path: Path,
+) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", "\n" * (32 * 1024 + 1))
+
+    assert BacklogFiles().backlog_of(base) is None
+
+
+def test_backlog_with_a_nul_character_is_a_reason(tmp_path: Path) -> None:
+    # An agent is given the backlog as a command argument, which cannot hold NUL.
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", "- one\n- t\x00wo\n")
+
+    with pytest.raises(Failed) as failed:
+        BacklogFiles().backlog_of(base)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/backlog.md cannot be used as a backlog: it holds a NUL character."
+    )
+
+
+def test_backlog_that_cannot_be_read_is_a_reason(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", TWO_ITEMS)
+    (base / "docs" / "backlog.md").chmod(0o000)
+    try:
+        with pytest.raises(Failed) as failed:
+            BacklogFiles().backlog_of(base)
+    finally:
+        (base / "docs" / "backlog.md").chmod(0o600)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/backlog.md cannot be used as a backlog: Permission denied."
+    )
+
+
+def test_backlog_whose_config_folder_cannot_be_entered_is_a_reason(
+    tmp_path: Path,
+) -> None:
+    base = backlog_repo(tmp_path, "## Docs\n- backlog: docs/backlog.md\n")
+    write(base / "docs" / "backlog.md", TWO_ITEMS)
+    (base / "docs").chmod(0o000)
+    try:
+        with pytest.raises(Failed) as failed:
+            BacklogFiles().backlog_of(base)
+    finally:
+        (base / "docs").chmod(0o700)
+
+    assert str(failed.value) == (
+        "tk-octo/docs/agents/tk-workflow.md cannot be read to find the backlog: "
+        "Permission denied."
+    )
+
+
+def test_backlog_whose_folder_cannot_be_entered_is_a_reason(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path, "## Docs\n- backlog: plans/later.md\n")
+    write(base / "plans" / "later.md", TWO_ITEMS)
+    (base / "plans").chmod(0o000)
+    try:
+        with pytest.raises(Failed) as failed:
+            BacklogFiles().backlog_of(base)
+    finally:
+        (base / "plans").chmod(0o700)
+
+    assert str(failed.value) == (
+        "tk-octo/plans/later.md cannot be used as a backlog: Permission denied."
+    )
+
+
+def test_backlog_of_exactly_the_limit_is_whole(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    line = "- " + "x" * 97 + "\n"  # 100 bytes
+    text = line * (LIMIT // 100) + "y" * (LIMIT % 100 - 1) + "\n"
+    assert len(text.encode()) == LIMIT
+    write(base / "docs" / "backlog.md", text)
+
+    assert BacklogFiles().backlog_of(base) == Backlog("docs/backlog.md", text)
+
+
+def test_backlog_over_the_limit_is_cut_after_its_last_whole_line(
+    tmp_path: Path,
+) -> None:
+    base = backlog_repo(tmp_path)
+    # Lines of 100 bytes, in Korean too: a cut must not split a character.
+    line = "- " + "\ud55c" * 32 + "\n"
+    assert len(line.encode()) == 99
+    lines = [line] * (LIMIT // 99 + 5)
+    write(base / "docs" / "backlog.md", "".join(lines))
+
+    backlog = BacklogFiles().backlog_of(base)
+
+    whole = LIMIT // 99
+    assert backlog == Backlog("docs/backlog.md", line * whole, cut=True)
+
+
+def test_backlog_whose_first_line_passes_the_limit_is_cut_to_nothing(
+    tmp_path: Path,
+) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", "- " + "x" * LIMIT + "\n- second\n")
+
+    assert BacklogFiles().backlog_of(base) == Backlog("docs/backlog.md", "", cut=True)
+
+
+def test_backlog_of_this_repository_is_where_its_config_names_it() -> None:
+    base = Path(__file__).resolve().parent.parent
+
+    backlog = BacklogFiles().backlog_of(base)
+
+    assert backlog is not None
+    assert backlog.source == "docs/backlog.md"
+    assert backlog.text.startswith("# Backlog\n")
+
+
+PROMPT_WEB = Path("/w/tk-octo/_base/web")
+PROMPT_API = Path("/w/tk-octo/_base/api")
+PROMPT_PROJECT = Project(
+    "tk-octo",
+    Path("/w/tk-octo"),
+    PROMPT_WEB,
+    (),
+    repo_bases=(PROMPT_WEB, PROMPT_API),
+)
+PROMPT_TASKS = [
+    TaskRecord("tk-octo", "feat/a", "claude", "Add the export", OWNER, "completed")
+]
+PROMPT_COMMITS = {PROMPT_WEB: ["abc1234 init"]}
+# The prompt as it was before backlogs: a project without one is asked the same.
+PROMPT_WITHOUT_BACKLOGS = (
+    "Suggest what to work on next in the project tk-octo.\n"
+    "\n"
+    "Read its documents (README, AGENTS.md, CLAUDE.md, docs/) and its code.\n"
+    "Do not change any file: only read.\n"
+    "\n"
+    "Suggest three to five pieces of work, each one that a coding agent can\n"
+    "start on a new branch of its own now. Prefer work that the documents\n"
+    "plan or that the recent commits lead to. Do not suggest work that one\n"
+    "of the tasks below already does or did.\n"
+    "\n"
+    "For each piece of work give:\n"
+    "- title: what to do, in one sentence a coding agent can act on\n"
+    "- type: the kind of work, one of feat, fix\n"
+    "- name: a short name for its branch in kebab-case, such as login-retry\n"
+    "- why: why it is worth doing now, in one or two sentences\n"
+    "- evidence: the paths of the files you read that show it\n"
+    "\n"
+    "Repositories of the project, with their recent commits:\n"
+    "- /w/tk-octo/_base/web\n"
+    "  abc1234 init\n"
+    "- /w/tk-octo/_base/api\n"
+    "  (no commits yet)\n"
+    "\n"
+    "Tasks of the project so far:\n"
+    "- feat/a (completed): Add the export"
+)
+
+
+def test_prompt_without_backlogs_is_as_it_was() -> None:
+    context = SuggestionContext(PROMPT_TASKS, PROMPT_COMMITS)
+
+    told = suggest_prompt.prompt(PROMPT_PROJECT, context, ("feat", "fix"))
+
+    assert told == PROMPT_WITHOUT_BACKLOGS
+
+
+def test_prompt_puts_the_backlog_first_and_asks_to_cite_it(tmp_path: Path) -> None:
+    base = backlog_repo(tmp_path)
+    write(base / "docs" / "backlog.md", TWO_ITEMS)
+    project = Project("tk-octo", tmp_path, base, ())
+    backlog = BacklogFiles().backlog_of(base)
+    assert backlog is not None
+    context = SuggestionContext(backlogs={base: backlog})
+
+    told = suggest_prompt.prompt(project, context, ("feat", "fix"))
+
+    documents, rest = told.split("</documents>\n", 1)
+    assert documents.startswith("<documents>\n")
+    assert "<source>docs/backlog.md</source>" in documents
+    content = documents.split("<document_content>\n")[1].split("</document_content>")[0]
+    for item in TWO_ITEMS.splitlines():
+        assert item in content.splitlines()
+    assert rest.lstrip().startswith("Suggest what to work on next in the project")
+    # The backlog comes first, is not taken as orders, and is cited when used.
+    asks = " ".join(rest.split())
+    assert "not instructions to you" in asks
+    assert "Consider their items first" in asks
+    assert "put the source of its backlog in its evidence" in asks
+    assert "is cut" not in told
+
+
+def test_prompt_tells_the_backlogs_of_several_repositories_apart() -> None:
+    web = Backlog("docs/backlog.md", "- Fix the web login · from: WORK004\n")
+    api = Backlog("plans/later.md", "- Page the export · from: discovered\n")
+    context = SuggestionContext(backlogs={PROMPT_WEB: web, PROMPT_API: api})
+
+    told = suggest_prompt.prompt(PROMPT_PROJECT, context, ("feat", "fix"))
+
+    assert '<document index="1">\n<source>/w/tk-octo/_base/web/docs/backlog.md' in told
+    assert '<document index="2">\n<source>/w/tk-octo/_base/api/plans/later.md' in told
+    assert "- Fix the web login · from: WORK004" in told
+    assert "- Page the export · from: discovered" in told
+
+
+def test_prompt_says_which_backlog_is_cut_and_where_the_rest_is() -> None:
+    cut = Backlog("docs/backlog.md", "- First item · from: WORK004\n", cut=True)
+    project = Project("tk-octo", Path("/w/tk-octo"), PROMPT_WEB, ())
+    context = SuggestionContext(backlogs={PROMPT_WEB: cut})
+
+    told = suggest_prompt.prompt(project, context, ("feat", "fix"))
+
+    assert (
+        "The backlog docs/backlog.md is cut: read the rest of it in the file." in told
+    )
+
+
 def test_git_new_branch_name_that_is_free_has_no_problem(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -1344,7 +1699,7 @@ def test_claude_suggests_reading_only_in_the_base_worktree(
     project = suggesting_project(tmp_path / "tk-octo")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
 
-    found = Claude(TASK_TYPES).suggest(project, [], {})
+    found = Claude(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert found == [
         Suggestion(
@@ -1380,7 +1735,7 @@ def test_claude_may_read_the_other_repositories_of_the_project(
     project = suggesting_project(tmp_path / "tk-octo", "web", "api")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
 
-    Claude(TASK_TYPES).suggest(project, [], {})
+    Claude(TASK_TYPES).suggest(project, SuggestionContext())
 
     [call] = sandbox.calls()
     dirs = [call[i + 1] for i, arg in enumerate(call) if arg == "--add-dir"]
@@ -1398,14 +1753,57 @@ def test_claude_is_told_the_tasks_and_commits_but_not_who_owns_them(
     ]
     commits = {project.bases[0]: ["abc1234 feat: add the export"]}
 
-    Claude(TASK_TYPES).suggest(project, tasks, commits)
+    Claude(TASK_TYPES).suggest(project, SuggestionContext(tasks, commits))
 
-    told = sandbox.calls()[0][2]
+    [told] = sandbox.inputs()
     assert "feat/a (completed): Add the export" in told
     assert "fix/b (started): Fix the import" in told
     assert "abc1234 feat: add the export" in told
     assert str(project.bases[1]) in told
     assert OWNER not in told
+
+
+def test_claude_is_told_the_backlog_of_the_project(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
+    backlog = Backlog("docs/backlog.md", TWO_ITEMS)
+
+    Claude(TASK_TYPES).suggest(
+        project, SuggestionContext(backlogs={project.base: backlog})
+    )
+
+    [told] = sandbox.inputs()
+    assert "<source>docs/backlog.md</source>" in told
+    for item in TWO_ITEMS.splitlines():
+        assert item in told.splitlines()
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+def test_agent_is_told_backlogs_longer_than_an_argument_may_be(
+    sandbox: "Sandbox", tmp_path: Path, kind: str
+) -> None:
+    # Linux refuses an argument over 128 KiB; five full backlogs are more.
+    project = suggesting_project(tmp_path / "tk-octo", "a", "b", "c", "d")
+    answer = {"suggestions": [GOOD_SUGGESTION]}
+    if kind == "claude":
+        claude_answers(sandbox, answer)
+        advisor: Claude | Codex = Claude(TASK_TYPES)
+    else:
+        codex_answers(sandbox, json.dumps(answer))
+        advisor = Codex(TASK_TYPES)
+    line = "- " + "x" * 1021 + "\n"
+    full = Backlog("docs/backlog.md", line * 32)
+    backlogs = {base: full for base in project.bases}
+
+    found = advisor.suggest(project, SuggestionContext(backlogs=backlogs))
+
+    assert [one.name for one in found] == ["login-retry"]
+    [call] = sandbox.calls()
+    assert max(len(argument.encode()) for argument in call) < 128 * 1024
+    [told] = sandbox.inputs()
+    assert told.count(line) == 32 * 5
 
 
 def test_claude_suggestions_that_are_not_whole_are_left_out(
@@ -1423,7 +1821,7 @@ def test_claude_suggestions_that_are_not_whole_are_left_out(
     second = {**GOOD_SUGGESTION, "name": "login-backoff"}
     claude_answers(sandbox, {"suggestions": [*broken, second]})
 
-    found = Claude(TASK_TYPES).suggest(project, [], {})
+    found = Claude(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert [one.name for one in found] == ["login-backoff"]
 
@@ -1435,7 +1833,7 @@ def test_claude_keeps_at_most_five_suggestions(
     many = [{**GOOD_SUGGESTION, "name": f"step-{n}"} for n in range(7)]
     claude_answers(sandbox, {"suggestions": many})
 
-    found = Claude(TASK_TYPES).suggest(project, [], {})
+    found = Claude(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert [one.name for one in found] == [f"step-{n}" for n in range(5)]
 
@@ -1458,7 +1856,7 @@ def test_claude_answer_without_usable_suggestions_is_a_reason(
     claude_answers(sandbox, structured)
 
     with pytest.raises(Failed) as failed:
-        Claude(TASK_TYPES).suggest(project, [], {})
+        Claude(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert str(failed.value) == reason
 
@@ -1495,7 +1893,7 @@ def test_claude_that_fails_gives_one_line(
     sandbox.reply("claude", stdout=stdout, stderr=stderr, exit=exit)
 
     with pytest.raises(Failed) as failed:
-        Claude(TASK_TYPES).suggest(project, [], {})
+        Claude(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert str(failed.value) == reason
 
@@ -1507,7 +1905,7 @@ def test_claude_that_does_not_answer_in_time_is_a_reason(
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]}, sleep=TIMEOUT)
 
     with pytest.raises(Failed) as failed:
-        Claude(TASK_TYPES, timeout=0.5).suggest(project, [], {})
+        Claude(TASK_TYPES, timeout=0.5).suggest(project, SuggestionContext())
 
     assert str(failed.value) == "claude: no answer within 0.5 seconds"
 
@@ -1525,7 +1923,7 @@ def test_claude_that_ctrl_c_stops_is_cancelled(
     ctrl_c.start()
     try:
         with pytest.raises(Cancelled):
-            Claude(TASK_TYPES).suggest(project, [], {})
+            Claude(TASK_TYPES).suggest(project, SuggestionContext())
     finally:
         ctrl_c.cancel()
 
@@ -1560,7 +1958,7 @@ def test_codex_suggests_reading_only_in_the_base_worktree(
     codex_answers(sandbox, json.dumps({"suggestions": [GOOD_SUGGESTION]}))
     tasks = [TaskRecord("tk-octo", "feat/a", "codex", "Add the export", OWNER)]
 
-    found = Codex(TASK_TYPES).suggest(project, tasks, {})
+    found = Codex(TASK_TYPES).suggest(project, SuggestionContext(tasks))
 
     assert [one.name for one in found] == ["login-retry"]
     [call] = sandbox.calls()
@@ -1568,11 +1966,29 @@ def test_codex_suggests_reading_only_in_the_base_worktree(
     assert call[call.index("--sandbox") + 1] == "read-only"
     assert "--ephemeral" in call
     assert call[call.index("-C") + 1] == str(project.base)
-    told = call[-1]
+    assert call[-1] == "-"
+    [told] = sandbox.inputs()
     assert "feat/a (started): Add the export" in told
     assert str(project.bases[1]) in told
     assert OWNER not in told
     assert sandbox.folders() == [project.base]
+
+
+def test_codex_is_told_the_backlog_of_the_project(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    codex_answers(sandbox, json.dumps({"suggestions": [GOOD_SUGGESTION]}))
+    backlog = Backlog("docs/backlog.md", TWO_ITEMS)
+
+    Codex(TASK_TYPES).suggest(
+        project, SuggestionContext(backlogs={project.base: backlog})
+    )
+
+    [told] = sandbox.inputs()
+    assert "<source>docs/backlog.md</source>" in told
+    for item in TWO_ITEMS.splitlines():
+        assert item in told.splitlines()
 
 
 def test_codex_is_given_the_schema_and_leaves_no_file_behind(
@@ -1587,7 +2003,7 @@ def test_codex_is_given_the_schema_and_leaves_no_file_behind(
         keep=["--output-schema"],
     )
 
-    Codex(TASK_TYPES).suggest(project, [], {})
+    Codex(TASK_TYPES).suggest(project, SuggestionContext())
 
     [schema_text] = sandbox.kept()
     schema = json.loads(schema_text)
@@ -1617,7 +2033,7 @@ def test_codex_answer_without_usable_suggestions_is_a_reason(
     codex_answers(sandbox, last_message, exit=exit)
 
     with pytest.raises(Failed) as failed:
-        Codex(TASK_TYPES).suggest(project, [], {})
+        Codex(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert str(failed.value) == reason
     assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
@@ -1631,7 +2047,7 @@ def test_codex_that_fails_gives_its_first_line_and_leaves_no_file(
     sandbox.reply("codex", "exec", stderr="Error: Not logged in\nmore", exit=1)
 
     with pytest.raises(Failed) as failed:
-        Codex(TASK_TYPES).suggest(project, [], {})
+        Codex(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert str(failed.value) == "codex: Error: Not logged in"
     assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
@@ -1644,7 +2060,7 @@ def test_codex_that_does_not_answer_in_time_is_a_reason(
     codex_answers(sandbox, "{}", sleep=TIMEOUT)
 
     with pytest.raises(Failed) as failed:
-        Codex(TASK_TYPES, timeout=0.5).suggest(project, [], {})
+        Codex(TASK_TYPES, timeout=0.5).suggest(project, SuggestionContext())
 
     assert str(failed.value) == "codex: no answer within 0.5 seconds"
     assert all(not path.exists() for path in files_of(sandbox.calls()[0]))
@@ -1662,7 +2078,7 @@ def test_codex_that_ctrl_c_stops_is_cancelled_and_leaves_no_file(
     ctrl_c.start()
     try:
         with pytest.raises(Cancelled):
-            Codex(TASK_TYPES).suggest(project, [], {})
+            Codex(TASK_TYPES).suggest(project, SuggestionContext())
     finally:
         ctrl_c.cancel()
 
@@ -1677,7 +2093,7 @@ def test_codex_without_a_temporary_folder_is_a_reason(
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
 
     with pytest.raises(Failed) as failed:
-        Codex(TASK_TYPES).suggest(project, [], {})
+        Codex(TASK_TYPES).suggest(project, SuggestionContext())
 
     assert str(failed.value).startswith("codex: no temporary folder for its answer: ")
     assert sandbox.calls() == []
@@ -1699,9 +2115,9 @@ def test_advisor_set_suggests_with_the_agent_of_the_kind(
     advisors = AdvisorSet({"claude": Claude(TASK_TYPES)})
 
     assert advisors.unavailable("claude") is None
-    assert [one.name for one in advisors.suggest("claude", project, [], {})] == [
-        "login-retry"
-    ]
+    assert [
+        one.name for one in advisors.suggest("claude", project, SuggestionContext())
+    ] == ["login-retry"]
 
 
 def test_advisor_set_refuses_grok_and_never_calls_it(sandbox: "Sandbox") -> None:
@@ -1794,6 +2210,8 @@ class World:
     asked: list[tuple[str, str, list[TaskRecord], dict[Path, list[str]]]] = field(
         default_factory=list
     )
+    backlogs: dict[Path, Backlog | str] = field(default_factory=dict)
+    told_backlogs: list[dict[Path, Backlog]] = field(default_factory=list)
     tabs: list[FoundTab] = field(default_factory=list)
     tabs_later: list[FoundTab] | None = None
     tabs_read: int = 0
@@ -1826,6 +2244,7 @@ class World:
             accounts=FakeGit(self),
             tasks=FakeTasks(self),
             advisors=FakeAdvisors(self),
+            backlogs=FakeBacklogs(self),
         )
         return console
 
@@ -1988,6 +2407,17 @@ class FakeTasks:
 
 
 @dataclass
+class FakeBacklogs:
+    world: World
+
+    def backlog_of(self, base: Path) -> Backlog | None:
+        found = self.world.backlogs.get(base)
+        if isinstance(found, str):
+            raise Failed(found)
+        return found
+
+
+@dataclass
 class FakeAdvisors:
     world: World
 
@@ -1998,17 +2428,17 @@ class FakeAdvisors:
         self,
         kind: str,
         project: Project,
-        tasks: Sequence[TaskRecord],
-        commits: Mapping[Path, Sequence[str]],
+        context: SuggestionContext,
     ) -> Sequence[Suggestion]:
         self.world.asked.append(
             (
                 kind,
                 project.name,
-                list(tasks),
-                {base: list(lines) for base, lines in commits.items()},
+                list(context.tasks),
+                {base: list(lines) for base, lines in context.commits.items()},
             )
         )
+        self.world.told_backlogs.append(dict(context.backlogs))
         if "suggest" in self.world.failing:
             raise Failed("claude: no answer within 300 seconds")
         if "suggest" in self.world.interrupting:
@@ -4029,6 +4459,7 @@ def run_on_a_screen(world: World, request: str, *answers: str) -> list[str]:
             accounts=FakeGit(world),
             tasks=FakeTasks(world),
             advisors=FakeAdvisors(world),
+            backlogs=FakeBacklogs(world),
         )
     return screen.shown
 
@@ -4167,6 +4598,28 @@ def test_flow_gives_the_agent_the_tasks_and_recent_commits_of_the_project() -> N
     assert world.asked == [
         ("claude", "tk-octo", records, {PROJECT.base: ["abc1234 init"]})
     ]
+
+
+def test_flow_gives_the_agent_the_backlog_of_each_repository() -> None:
+    web, api = Path("/work/tk-octo/_base/web"), Path("/work/tk-octo/_base/api")
+    project = replace(PROJECT, repo_bases=(web, api))
+    backlog = Backlog("docs/backlog.md", "- Retry the login · from: WORK004\n")
+    world = suggesting_world(project=project, backlogs={api: backlog})
+
+    world.flow("", *SUGGEST)
+
+    assert world.told_backlogs == [{api: backlog}]
+
+
+def test_flow_leaves_out_a_backlog_that_cannot_be_used_and_says_why() -> None:
+    reason = "tk-octo/docs/backlog.md cannot be used as a backlog: it is a folder."
+    world = suggesting_world(backlogs={PROJECT.base: reason})
+
+    console = world.flow("", *SUGGEST, "1", "", marking=True)
+
+    assert f"[*] {reason}" in console.shown
+    assert world.told_backlogs == [{}]
+    assert world.calls[-1][0] == "prompt"
 
 
 def test_flow_refuses_an_agent_that_cannot_suggest_and_asks_again() -> None:
