@@ -28,7 +28,9 @@ uv sync
 uv run tk-octo
 ```
 
-This opens the message window: type one message a line. Press Ctrl+D or Ctrl+C to exit. On Windows, press Ctrl+Z then Enter instead of Ctrl+D.
+This opens the message window: type one message a line. Press Ctrl+D or Ctrl+C, or type `/exit`, to exit. On Windows, press Ctrl+Z then Enter instead of Ctrl+D. `/help` lists the commands.
+
+At a terminal the window looks like Claude Code's: a framed input box with a line of help under it, and what commands print stays in the terminal above it. Type `/` to list the commands with what each does: typing narrows the list, ↑↓ (or Ctrl+N and Ctrl+P) choose one, Tab completes it and Enter runs it. With the list closed, ↑↓ bring back the earlier messages of the session. A command's choices are made with ↑↓ (or Ctrl+N and Ctrl+P) and Enter, or a number key from 1 to 9 marks that choice; Esc cancels the command. When the input comes from a pipe or a file, the window reads lines instead: choices are typed as numbers and confirmations as `y` or `n`.
 
 `/start-task` starts a coding agent on a branch of a project:
 
@@ -40,7 +42,7 @@ This opens the message window: type one message a line. Press Ctrl+D or Ctrl+C t
 2. Choose a branch of that project, or `(new branch)`. The list is titled with the project and the space you chose. A new branch asks for its task type (`feat` when you press Enter) and its name, then is named the way workbranch names it: `feat/login` from a base such as `main`, or `feat/x-login` from a feature branch `feat/x`.
 3. Choose the agent: claude, codex or grok.
 4. Type what the agent should do, if you did not type it after the command.
-5. Read the summary and confirm it with Enter (`n` cancels). Nothing changes before this.
+5. Read the summary and confirm it with Yes (No or Esc cancels). Nothing changes before this.
 
 tk-octo then creates the new branch with `workbranch add`, opens a tab in the space with the agent working in the branch's folder, records the task, and sends the summary to the agent as its first message. When the agent stops at a question while it starts, tk-octo shows its screen and presses Enter in it once you agree.
 
@@ -51,7 +53,7 @@ tk-octo then creates the new branch with `workbranch add`, opens a tab in the sp
 ```
 
 1. Choose one of the started tasks.
-2. Read the summary: the task, its folder, and the Herdr tabs that work in that folder (a tab whose agent is still working is marked). Confirm it with Enter (`n` cancels). Nothing changes before this.
+2. Read the summary: the task, its folder, and the Herdr tabs that work in that folder (a tab whose agent is still working is marked). Confirm it with Yes (No or Esc cancels). Nothing changes before this.
 
 tk-octo then records the task as completed and closes those tabs. It leaves the tab it runs in open, and a tab it cannot close is shown with the reason; the task is completed either way. The task folder and the branch stay. Only the owner of a task completes it, and a completed branch cannot be started again: start new work on a new branch.
 

@@ -14,7 +14,7 @@
 ## Modules
 | code | name | code locations |
 |------|------|----------------|
-| CORE | 프로젝트 기반 (패키지 구성, 실행 명령, 검사, CI) | `pyproject.toml`, `src/tk_octo/__init__.py`, `src/tk_octo/cli.py`, `tests/test_cli.py`, `.github/workflows/` |
+| CORE | 프로젝트 기반 (패키지 구성, 실행 명령, message 창 화면, 검사, CI) | `pyproject.toml`, `src/tk_octo/__init__.py`, `src/tk_octo/cli.py`, `src/tk_octo/tui.py`, `tests/test_cli.py`, `tests/test_tui.py`, `.github/workflows/` |
 | ONTO | ontology (넣은 엔진, 정의, 원칙) | `src/tk_octo/_vendor/`, `src/tk_octo/ontology/`, `tests/test_vendor.py`, `tests/test_ontology.py` |
 | WORK | 작업 시작 (herdr, workbranch, coding agent 연동) | `src/tk_octo/work/`, `tests/test_work.py` |
 
@@ -24,6 +24,9 @@
 | tk-octo | uv run ty check | uv run ruff check | uv run ruff format --check · enforce | uv run pytest | uv build | uv run ruff check --fix · uv run ruff format | — |
 - format: command · `enforce` (the repo runs it; add the runner's file scope when it is narrower, `· *.{ts,tsx}`) or `advisory` (config only: reported, never blocking, never written) · fix: write modes, run in order on the changed files (the formatter's only when `enforce`) · related tests: takes a file list · `—`: the repo has none
 - typecheck, lint, format, test 는 CI(`.github/workflows/ci.yml`)가 push 와 pull request 마다 돌린다.
+- verify 의 전체 실행 (`tk-check all`) 은 위 표에 더해 CI 와 같은 조건을 둘 더 확인한다. 둘 다 실패하면 `fail` 이다.
+  - lock: `uv lock --check` — CI 의 `uv sync --locked` 처럼 `uv.lock` 이 `pyproject.toml` 과 맞는지 본다.
+  - test (Linux): `docker run --rm -v "$PWD":/work -w /work -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e PYTHONDONTWRITEBYTECODE=1 ghcr.io/astral-sh/uv:python3.13-bookworm-slim sh -c 'uv sync --locked && uv run pytest -p no:cacheprovider'` — CI 는 Linux (`ubuntu-latest`) 에서 돈다. 터미널 (pty) 동작은 macOS 와 Linux 가 달라, macOS 에서 통과한 테스트가 CI 에서 실패할 수 있다. 가상환경은 컨테이너 안 (`/tmp/venv`) 에 만들어 작업 폴더의 `.venv` 를 건드리지 않는다. Docker 가 돌지 않으면 `fail` 로 적고 이유를 남긴다.
 - build 는 CI 가 돌리지 않는다. `pyproject.toml` 의 build backend(`uv_build`)를 `uv build` 로 실행하며, 결과물은 gitignore 된 `dist/` 에 생긴다.
 - related tests: pytest 에 related mode 가 없다. `src/tk_octo/<name>.py` 와 `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고 (`src/tk_octo/_vendor/` 는 `tests/test_vendor.py`, `src/tk_octo/__init__.py` 는 `tests/test_cli.py`), `uv run pytest <test files>` 로 골라 돌린다.
 - 넣은 제3자 소스(`src/tk_octo/_vendor/`)는 lint, format, typecheck 에서 제외한다 (`pyproject.toml`). ruff 는 파일을 직접 지정해도 제외한다 (`force-exclude`). ty 에 파일을 직접 지정할 때는 `uv run ty check --force-exclude <files>` 로 돌려야 제외된다.

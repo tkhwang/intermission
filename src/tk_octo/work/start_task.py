@@ -180,7 +180,7 @@ def _plan(
         request = console.ask("What should the agent do? ").strip()
     start = Start(request, space, project, branch, agent, owner, new)
     console.show(start.summary)
-    if not confirm(console, "Start? [Y/n] "):
+    if not confirm(console, "Start?"):
         raise Cancelled
     return start
 
@@ -206,7 +206,7 @@ def _send_summary(start: Start, agent: Agent, console: Console, spaces: Spaces) 
             console.show(f"{agent.name} asks before it takes a message:")
             screen = spaces.read(agent)
             console.show(screen)
-            if not confirm(console, "Press Enter for it? [Y/n] "):
+            if not confirm(console, "Press Enter for it?"):
                 raise Cancelled
             # The question may have changed while the user read it, and Enter
             # must answer only the question the user saw.

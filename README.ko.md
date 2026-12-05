@@ -28,7 +28,9 @@ uv sync
 uv run tk-octo
 ```
 
-message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+D 나 Ctrl+C 로 끝냅니다. Windows 에서는 Ctrl+D 대신 Ctrl+Z 를 누른 뒤 Enter 를 누릅니다.
+message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+D 나 Ctrl+C 를 누르거나 `/exit` 를 입력하면 끝납니다. Windows 에서는 Ctrl+D 대신 Ctrl+Z 를 누른 뒤 Enter 를 누릅니다. `/help` 는 명령 목록을 보여 줍니다.
+
+터미널에서는 Claude Code 와 같은 모양입니다. 테두리 있는 입력 상자 아래에 도움말 한 줄이 있고, 명령이 출력한 글은 그 위 터미널 기록에 남습니다. `/` 를 치면 명령과 설명이 목록으로 뜹니다. 칠수록 걸러지고, ↑↓ (또는 Ctrl+N·Ctrl+P) 로 고르고, Tab 은 완성하고 Enter 는 실행합니다. 목록이 닫혀 있을 때 ↑↓ 는 이번 세션에서 앞서 친 message 를 불러옵니다. 명령의 고르기는 ↑↓ (또는 Ctrl+N·Ctrl+P) 와 Enter 로 하고, 1 부터 9 까지의 번호 키는 그 항목으로 표시를 옮깁니다. Esc 는 명령을 취소합니다. 입력이 pipe 나 파일에서 오면 줄 단위로 읽습니다. 고르기는 번호로, 확인은 `y` 나 `n` 으로 입력합니다.
 
 `/start-task` 는 project 의 branch 에서 coding agent 를 시작합니다.
 
@@ -40,7 +42,7 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 2. 그 project 의 branch 를 고르거나 `(new branch)` 를 고릅니다. 목록의 제목에 project 와 고른 space 가 나옵니다. 새 branch 는 task type (Enter 를 누르면 `feat`) 과 이름을 묻고, workbranch 의 규칙대로 이름을 짓습니다. `main` 같은 base 에서는 `feat/login`, feature branch `feat/x` 에서는 `feat/x-login` 입니다.
 3. agent 를 고릅니다: claude, codex, grok.
 4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다.
-5. summary 를 읽고 Enter 로 확인합니다 (`n` 은 취소). 이때까지는 아무것도 바꾸지 않습니다.
+5. summary 를 읽고 Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다.
 
 그다음 tk-octo 는 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보냅니다. agent 가 시작하면서 질문에서 멈추면 tk-octo 가 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
 
@@ -51,7 +53,7 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 ```
 
 1. started task 가운데 하나를 고릅니다.
-2. summary 를 읽습니다. task, 그 폴더, 그 폴더에서 일하는 Herdr tab 이 나옵니다 (agent 가 아직 일하는 중인 tab 에는 표시가 붙습니다). Enter 로 확인합니다 (`n` 은 취소). 이때까지는 아무것도 바꾸지 않습니다.
+2. summary 를 읽습니다. task, 그 폴더, 그 폴더에서 일하는 Herdr tab 이 나옵니다 (agent 가 아직 일하는 중인 tab 에는 표시가 붙습니다). Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다.
 
 그다음 tk-octo 는 task 를 completed 로 기록하고 그 tab 들을 닫습니다. tk-octo 가 도는 tab 은 닫지 않고, 닫지 못한 tab 은 이유와 함께 보여 줍니다. 어느 경우든 task 는 끝납니다. task 폴더와 branch 는 남습니다. task 는 그 owner 만 끝낼 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다. 새 일은 새 branch 로 시작합니다.
 

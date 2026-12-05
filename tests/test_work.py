@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -23,8 +23,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from prompt_toolkit.input import PipeInput, create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 from tk_octo.ontology import Actor, Engine, open_engine
+from tk_octo.tui import Screen
 from tk_octo.work import Cancelled, complete_task, run_start_task, start_task
 from tk_octo.work._process import CommandFailed, run
 from tk_octo.work.flow import (
@@ -3126,3 +3129,91 @@ def test_complete_flow_does_not_look_again_without_a_tab_to_close() -> None:
     assert world.tabs_read == 1
     assert world.calls == [COMPLETE]
     assert console.shown[-1] == "Completed Task tk-octo:feat/a."
+
+
+class Typist(Screen):
+    """A screen at which a person presses the keys of each question once it shows.
+
+    Keys typed ahead would reach the question before: a lone Esc waits there to
+    be told apart from the start of an arrow key.
+    """
+
+    def __init__(self, pipe: PipeInput, *answers: str) -> None:
+        super().__init__([], input=pipe, output=DummyOutput())
+        self.pipe = pipe
+        self.answers = list(answers)
+        self.shown: list[str] = []
+
+    def press(self) -> None:
+        self.pipe.send_text(self.answers.pop(0))
+
+    def show(self, text: str) -> None:
+        self.shown.append(text)
+
+    def ask(self, prompt: str) -> str:
+        self.press()
+        return super().ask(prompt)
+
+    def choose(
+        self, title: str, options: Sequence[str], refuse: Callable[[int], str | None]
+    ) -> int:
+        self.press()
+        return super().choose(title, options, refuse)
+
+    def confirm(self, question: str) -> bool:
+        self.press()
+        return super().confirm(question)
+
+
+def run_on_a_screen(world: World, request: str, *answers: str) -> list[str]:
+    """Run /start-task on the screen of a terminal; return what it printed.
+
+    Each answer holds the keys pressed at one question.
+    """
+    with create_pipe_input() as pipe:
+        screen = Typist(pipe, *answers)
+        start_task.run(
+            request,
+            screen,
+            spaces=FakeHerdr(world),
+            projects=FakeWorkbranch(world),
+            accounts=FakeGit(world),
+            tasks=FakeTasks(world),
+        )
+    return screen.shown
+
+
+DOWN, UP, ENTER, ESC = "\x1b[B", "\x1b[A", "\r", "\x1b"
+
+
+def test_flow_on_a_screen_is_answered_with_the_arrows_and_enter() -> None:
+    world = World()
+
+    # notes works outside every project: it is refused, then octo is chosen.
+    shown = run_on_a_screen(
+        world, "fix the login bug", DOWN + ENTER + UP + ENTER, ENTER, ENTER, ENTER
+    )
+
+    assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
+    assert any("choose a space that works in a folder of one" in s for s in shown)
+    assert SUMMARY in shown
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param([ESC], id="esc-at-the-spaces"),
+        pytest.param([ENTER, ENTER, ESC], id="esc-at-the-agents"),
+        pytest.param([ENTER, ENTER, ENTER, ESC], id="esc-at-the-confirmation"),
+        pytest.param([ENTER, ENTER, ENTER, DOWN + ENTER], id="no-at-the-confirmation"),
+    ],
+)
+def test_flow_on_a_screen_stopped_before_starting_changes_nothing(
+    answers: list[str],
+) -> None:
+    world = World()
+
+    shown = run_on_a_screen(world, "fix the login bug", *answers)
+
+    assert world.calls == []
+    assert shown[-1] == "Cancelled."

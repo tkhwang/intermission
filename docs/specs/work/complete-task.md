@@ -8,13 +8,13 @@ message 창의 `/complete-task` 는 `/start-task` 로 시작한 Task 하나를 o
 
 ## 흐름
 
-고르기와 확인까지는 아무것도 바꾸지 않는다. 번호 답과 확인 답의 규칙은 `/start-task` 와 같다.
+고르기와 확인까지는 아무것도 바꾸지 않는다. 고르기와 확인을 묻는 방식은 `/start-task` 와 같다.
 
 1. **Task**: DB 의 started Task 를 key 순으로 `<project>:<branch> — <title>` 로 보인다. completed Task 는 없다. started Task 가 없거나 DB 가 아직 없으면 `No task is started.` 를 보이고 멈춘다. DB 는 만들지 않는다.
 2. **project**: workbranch 에서 Task 의 `project` 이름을 가진 project 를 찾는다. 없으면 `workbranch has no project named <project>: complete its task where workbranch lists it.`
 3. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다 (`/start-task` 와 같은 곳). 없으면 `git has no user.email in <base>: set it to complete the task.`, Task 의 owner 와 다르면 `Task <key> is owned by <owner>, not <email>: only its owner completes it.`
 4. **tab**: project 의 task 폴더 가운데 Task 의 branch 를 가진 폴더에서 일하는 tab 을 찾는다 (아래 절). 그 branch 의 폴더가 없으면 닫을 tab 이 없다.
-5. **summary**: 아래 여섯 줄을 보이고 `Complete? [Y/n] ` 로 묻는다.
+5. **summary**: 아래 여섯 줄을 보이고 `Complete?` 로 확인을 묻는다 (줄 단위로는 `Complete? [Y/n] `).
 
    ```text
    Action: complete_task

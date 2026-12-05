@@ -16,7 +16,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 ## 흐름
 
-고르기와 확인까지는 아무것도 바꾸지 않는다. 번호가 아니거나 범위 밖인 답은 `Type a number from 1 to N.` 을 보이고 다시 묻는다.
+고르기와 확인까지는 아무것도 바꾸지 않는다. 고르기와 확인을 어떻게 묻는지는 console 이 정한다: 화면은 화살표로 고르고 `Yes`/`No` 로 확인한다 (`docs/specs/core/command.md` 의 화면). 줄 단위 console 은 번호로 고르고, 번호가 아니거나 범위 밖인 답은 `Type a number from 1 to N.` 을 보이고 다시 묻는다. 어느 쪽이든 고를 수 없는 항목은 이유를 보이고 다시 묻는다.
 
 1. **space**: Herdr.app 의 space 를 모두 Herdr.app 의 순서대로 `[<project>] <space 이름>` 으로 보인다 (`[tk-octo] octo`). branch 는 보이지 않는다: 같은 task 폴더에서 일하는 space 들도 이름으로 구별되고, branch 는 3번에서 고른다. project 가 아닌 space 는 `[-] <space 이름>` 이다. 그것을 고르면 `<space> is not a workbranch project: choose a space that works in a folder of one.` 을 보이고 다시 묻는다.
 2. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다. 없으면 이유를 보이고 멈춘다.
@@ -24,7 +24,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
 6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
-7. **summary**: 아래 일곱 줄을 보이고 `Start? [Y/n] ` 로 묻는다. Enter, `y`, `yes` 는 확인, `n`, `no` 는 거절이고 그 밖의 답은 다시 묻는다.
+7. **summary**: 아래 일곱 줄을 보이고 `Start?` 로 확인을 묻는다. 줄 단위로는 `Start? [Y/n] ` 이고 Enter, `y`, `yes` 는 확인, `n`, `no` 는 거절이며 그 밖의 답은 다시 묻는다.
 
    ```text
    Action: start_task
@@ -66,7 +66,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 ## summary 보내기와 막힌 agent
 
-- agent 가 질문에서 막혀 있으면 (`blocked`) 그 화면의 글 (위 40줄까지) 을 `<terminal> asks before it takes a message:` 와 함께 보이고 `Press Enter for it? [Y/n] ` 로 묻는다. 동의하면 화면을 다시 읽어, 보여 준 화면과 같을 때만 agent 에 Enter 하나를 보내고 다시 멈출 때까지 기다린다. 화면이 바뀌었으면 `<terminal> shows something else now.` 를 보이고 새 화면으로 다시 묻는다. 또 막히면 다시 보이고 다시 묻는다. 동의 없이 agent 에 키를 보내는 길은 없다.
+- agent 가 질문에서 막혀 있으면 (`blocked`) 그 화면의 글 (위 40줄까지) 을 `<terminal> asks before it takes a message:` 와 함께 보이고 `Press Enter for it?` 로 확인을 묻는다 (줄 단위로는 `Press Enter for it? [Y/n] `). 동의하면 화면을 다시 읽어, 보여 준 화면과 같을 때만 agent 에 Enter 하나를 보내고 다시 멈출 때까지 기다린다. 화면이 바뀌었으면 `<terminal> shows something else now.` 를 보이고 새 화면으로 다시 묻는다. 또 막히면 다시 보이고 다시 묻는다. 동의 없이 agent 에 키를 보내는 길은 없다.
 - 막혀 있지 않으면 `hc send` 로 보낸다. 막힌 agent 에 억지로 보내는 `--force` 는 쓰지 않는다. agent 에서 사람이 쓰던 글이 있으면 `hc send` 가 60초까지 기다리므로 70초까지 기다린다.
 - 묻는 자리에서 거절하거나 Ctrl+C·입력 끝이면, Enter 뒤 30초 안에 준비되지 않으면, 화면 읽기·키 보내기·메시지 보내기가 실패하면 `The summary was not sent to <terminal>: <이유>` 와 summary 전문을 보인다. Task 와 agent 는 남는다.
 
@@ -94,7 +94,7 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 
 | 파일 | 맡는 것 |
 |---|---|
-| `flow.py` | 흐름이 함께 쓰는 것: 타입, Protocol 다섯 (`Console`, `Spaces`, `Projects`, `Accounts`, `Tasks`), 번호 고르기 (`choose`) 와 확인 (`confirm`) |
+| `flow.py` | 흐름이 함께 쓰는 것: 타입, Protocol 여섯 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`), 고르기 (`choose`) 와 확인 (`confirm`). console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
 | `start_task.py` | `/start-task` 흐름. `flow.py` 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
 | `complete_task.py` | `/complete-task` 흐름 (`docs/specs/work/complete-task.md`). 같은 규칙을 따른다 |
 | `herdr.py` | Herdr.app (`herdr-app`, `hc`) |

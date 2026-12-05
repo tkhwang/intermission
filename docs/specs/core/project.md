@@ -5,7 +5,7 @@
 - 배포 이름은 `tk-octo`, import 이름은 `tk_octo` 이고 코드는 `src/tk_octo/` 에 있다.
 - python 3.13 이상에서 동작한다. `.python-version` 은 3.13 이다.
 - uv 로 관리한다. build backend 는 `uv_build` 이고 `uv.lock` 을 저장소에 둔다.
-- 실행 의존성은 `pyyaml` 하나다. 넣은 ontology 엔진이 쓴다. 개발용 도구(pytest, ruff, ty)는 `[dependency-groups]` 의 `dev` 에 있다.
+- 실행 의존성은 둘이다. `pyyaml` 은 넣은 ontology 엔진이 쓰고, `prompt-toolkit` 은 message 창의 화면 (`src/tk_octo/tui.py`) 이 쓴다. 개발용 도구(pytest, ruff, ty)는 `[dependency-groups]` 의 `dev` 에 있다.
 - license 는 MIT 다. 넣은 제3자 소스의 license 사본도 `license-files` 에 있어 배포 패키지에 함께 실린다.
 - 제3자 소스는 `src/tk_octo/_vendor/` 에 넣어 패키지와 함께 배포한다 (`docs/specs/onto/engine.md`).
 
