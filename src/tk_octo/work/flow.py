@@ -9,7 +9,7 @@ one module for each tool.
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 class Cancelled(Exception):
@@ -115,6 +115,35 @@ class Console(Protocol):
 
     def ask(self, prompt: str) -> str:
         """Show ``prompt`` and return the line the user answers with.
+
+        Raises ``Cancelled`` when the user gives no answer.
+        """
+        ...
+
+
+@runtime_checkable
+class Chooser(Protocol):
+    """A console that asks for choices itself, in the way it draws them.
+
+    A console without these methods is asked with numbers and ``y/n`` lines.
+    """
+
+    def choose(
+        self,
+        title: str,
+        options: Sequence[str],
+        refuse: Callable[[int], str | None],
+    ) -> int:
+        """Return the index of the option chosen under ``title``.
+
+        A choice for which ``refuse`` gives a reason is not taken: the reason is
+        shown and the choice is asked again. Raises ``Cancelled`` when the user
+        gives no answer.
+        """
+        ...
+
+    def confirm(self, question: str) -> bool:
+        """Ask a yes-or-no ``question``, yes first.
 
         Raises ``Cancelled`` when the user gives no answer.
         """
@@ -287,11 +316,15 @@ def choose(
     options: Sequence[str],
     refuse: Callable[[int], str | None] = lambda index: None,
 ) -> int:
-    """Show ``options`` with numbers and return the index of the chosen one.
+    """Ask for one of ``options`` and return the index of the chosen one.
 
-    The question is asked again after an answer that is not one of the numbers,
-    and after a choice for which ``refuse`` gives a reason.
+    A console that is a ``Chooser`` asks in its own way. Any other console shows
+    the options with numbers, and asks again after an answer that is not one of
+    the numbers. Either way, a choice for which ``refuse`` gives a reason is
+    asked again after the reason is shown.
     """
+    if isinstance(console, Chooser):
+        return console.choose(title, options, refuse)
     numbered = [f"  {number}) {option}" for number, option in enumerate(options, 1)]
     console.show("\n".join([title, *numbered]))
     last = len(options)
@@ -312,9 +345,15 @@ def choose(
 
 
 def confirm(console: Console, question: str) -> bool:
-    """Ask a yes-or-no question. Enter alone means yes."""
+    """Ask a yes-or-no ``question``, such as ``"Start?"``, with yes first.
+
+    A console that is a ``Chooser`` asks in its own way. Any other console asks
+    for ``y`` or ``n`` after ``[Y/n]``, and Enter alone means yes.
+    """
+    if isinstance(console, Chooser):
+        return console.confirm(question)
     while True:
-        answer = console.ask(question).strip().lower()
+        answer = console.ask(f"{question} [Y/n] ").strip().lower()
         if answer in ("", "y", "yes"):
             return True
         if answer in ("n", "no"):

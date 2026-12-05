@@ -6,6 +6,7 @@ calls the message window itself: it interrupts a command between two steps,
 where a real Ctrl+C cannot be aimed.
 """
 
+import dataclasses
 import importlib.metadata
 import os
 import pty
@@ -66,7 +67,7 @@ def assert_is_a_hint(printed: str, quoted: str) -> None:
     assert printed.endswith("\n")
     assert printed.count("\n") == 1
     assert f'"{quoted}"' in printed
-    assert "Commands: /start-task, /complete-task." in printed
+    assert "Commands: /start-task, /complete-task, /help, /exit." in printed
     assert "Ctrl+D" in printed
     assert "Ctrl+C" in printed
 
@@ -156,6 +157,46 @@ def test_help_says_what_complete_task_does_on_one_line() -> None:
     [line] = [line for line in result.stdout.splitlines() if "/complete-task" in line]
     assert "task" in line
     assert "tab" in line
+
+
+def help_text(stdout: str) -> str:
+    """Return what --help says about the message window: its description."""
+    _usage, rest = stdout.split("\n\n", 1)
+    description, _options = rest.split("\n\noptions:", 1)
+    return description
+
+
+def test_help_names_help_and_exit_on_a_line_each() -> None:
+    result = run("--help")
+
+    [help_line] = [line for line in result.stdout.splitlines() if "/help" in line]
+    [exit_line] = [line for line in result.stdout.splitlines() if "/exit" in line]
+    assert "help" in help_line.removeprefix("  /help").lower()
+    assert "exit" in exit_line.removeprefix("  /exit").lower()
+
+
+@pytest.mark.parametrize("message", ["/help", "/help me", "  /help  "])
+def test_help_command_shows_what_help_shows(message: str) -> None:
+    result = run(stdin=f"{message}\n")
+
+    shown, end = answers(result.stdout)
+    assert shown == help_text(run("--help").stdout) + "\n"
+    assert end == "\n"
+    assert result.stderr == ""
+    assert result.returncode == 0
+
+
+@pytest.mark.parametrize("message", ["/exit", "/exit now", "  /exit"])
+def test_exit_command_leaves_the_window_without_reading_on(
+    sandbox: "Sandbox", message: str
+) -> None:
+    result = run(stdin=f"{message}\nhello\n/start-task fix it\n", env=sandbox.env)
+
+    assert result.stdout == PROMPT
+    assert result.stderr == ""
+    assert result.returncode == 0
+    assert sandbox.calls() == []
+    assert sandbox.created() == []
 
 
 @pytest.mark.parametrize(
@@ -325,6 +366,39 @@ def test_erasing_a_wide_character_keeps_the_line_intact(utf8_erase: str) -> None
         process.wait()
 
 
+def test_a_person_at_a_terminal_gets_the_screen() -> None:
+    """At a terminal the window draws its input box, answers, and exits on Ctrl+D."""
+    terminal, command_side = pty.openpty()
+    termios.tcsetwinsize(terminal, (24, 80))
+    try:
+        process = subprocess.Popen(
+            [COMMAND],
+            stdin=command_side,
+            stdout=command_side,
+            stderr=command_side,
+            env={**os.environ, "TERM": "xterm"},
+            start_new_session=True,
+        )
+    finally:
+        os.close(command_side)
+    try:
+        # The help line under the box shows the screen is drawn.
+        screen = read_until(terminal, b"/ for commands")
+        os.write(terminal, b"hello\r")
+        screen += read_until(terminal, b'"hello" is not a command.')
+        os.write(terminal, b"\x04")
+        screen += read_to_end(terminal)
+
+        assert process.wait(timeout=TIMEOUT) == 0
+        assert "┌".encode() in screen
+        assert b"Traceback" not in screen
+        assert b"CPR" not in screen
+    finally:
+        os.close(terminal)
+        process.kill()
+        process.wait()
+
+
 def test_hints_work_where_readline_is_unavailable(tmp_path: Path) -> None:
     """Some platforms, such as Windows, have no readline module to load."""
     # Python runs sitecustomize when it starts. This one makes importing readline
@@ -339,6 +413,30 @@ def test_hints_work_where_readline_is_unavailable(tmp_path: Path) -> None:
     assert_is_a_hint(hint, "hi")
     assert end == "\n"
     assert result.stderr == ""
+    assert result.returncode == 0
+
+
+def test_piped_input_keeps_the_screen_library_unloaded() -> None:
+    """With input from a pipe, the window reads lines and never draws a screen."""
+    script = (
+        "import sys\n"
+        "from tk_octo import cli\n"
+        "cli.main([])\n"
+        "print('prompt_toolkit' in sys.modules, file=sys.stderr)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        input="hello\n",
+        capture_output=True,
+        encoding="utf-8",
+        timeout=TIMEOUT,
+        check=False,
+    )
+
+    hint, end = answers(result.stdout)
+    assert_is_a_hint(hint, "hello")
+    assert end == "\n"
+    assert result.stderr == "False\n"
     assert result.returncode == 0
 
 
@@ -364,7 +462,10 @@ def test_ctrl_c_between_two_steps_of_a_command_returns_to_the_window(
     def interrupted(request: str, console: cli.Console) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setitem(cli.COMMANDS, "/start-task", interrupted)
+    start_task = cli.COMMANDS["/start-task"]
+    monkeypatch.setitem(
+        cli.COMMANDS, "/start-task", dataclasses.replace(start_task, run=interrupted)
+    )
     console = Typed("/start-task fix the login bug", "hello")
 
     cli.message_window(console)

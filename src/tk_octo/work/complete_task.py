@@ -101,7 +101,7 @@ def _plan(
     tabs = tuple(spaces.tabs_in(folder)) if folder is not None else ()
     completion = Completion(task, owner, folder, tabs)
     console.show(completion.summary)
-    if not confirm(console, "Complete? [Y/n] "):
+    if not confirm(console, "Complete?"):
         raise Cancelled
     return completion
 
