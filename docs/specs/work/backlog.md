@@ -1,6 +1,6 @@
 # backlog: 나중에 할 일
 
-project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff 된 intent 가 남긴 일과 일하다 알게 된 일이다. `/start-task` 의 `Ask an agent` 는 이 파일을 가장 먼저 근거로 삼는다 (`docs/specs/work/start-task.md` 의 제안받기). 쓰는 쪽은 tk-workflow skill (`tk-signoff`, `tk-intent`) 과 사람이고, 그 규칙의 원본은 tk-workflow skill 의 Backlog 절이다. 이 명세는 tk-octo 가 기대는 계약을 적는다. 둘이 어긋나면 함께 고친다.
+project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff 된 intent 가 남긴 일과 일하다 알게 된 일이다. `/start-task` 의 `Get suggestions` 는 이 파일을 가장 먼저 근거로 삼는다 (`docs/specs/work/start-task.md` 의 제안받기). 쓰는 쪽은 tk-workflow skill (`tk-signoff`, `tk-intent`) 과 사람이고, 그 규칙의 원본은 tk-workflow skill 의 Backlog 절이다. 이 명세는 tk-octo 가 기대는 계약을 적는다. 둘이 어긋나면 함께 고친다.
 
 ## 위치
 
@@ -39,6 +39,6 @@ project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff
 
 ## tk-octo 가 읽는 방식
 
-- `Ask an agent` 는 project 의 repo 마다 위 위치의 파일을 읽어 agent 의 prompt 맨 앞에 넣는다. 32 KiB 를 넘으면 그 안의 마지막 줄 끝까지만 넣고, 잘렸으니 나머지는 파일에서 읽으라고 적는다.
+- `Get suggestions` 는 project 의 repo 마다 위 위치의 파일을 읽어 agent 의 prompt 맨 앞에 넣는다. 32 KiB 를 넘으면 그 안의 마지막 줄 끝까지만 넣고, 잘렸으니 나머지는 파일에서 읽으라고 적는다.
 - 쓸 수 없는 backlog (repo 밖, 폴더, 읽을 수 없음, UTF-8 아님, NUL 문자가 있음) 는 빼고 이유 한 줄을 보인 뒤 제안을 이어 간다.
 - tk-octo 는 backlog 를 읽기만 한다. 고르기와 시작은 backlog 를 바꾸지 않는다.

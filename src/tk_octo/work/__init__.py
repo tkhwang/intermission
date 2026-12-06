@@ -3,9 +3,9 @@
 ``start_task`` and ``complete_task`` hold the flows. This module runs them on
 the real tools: herdr for the spaces and tabs of the agents, workbranch for the
 branches they work on, git for who owns the work, the tk-octo database for the
-record of the tasks, and the coding agents that suggest work to start, told
-the backlog files of the repositories and asked in the answer language of the
-settings.
+record of the tasks, and the coding agents that suggest work to start or
+shape an idea with the user, told the backlog files of the repositories and
+asked in the answer language of the settings.
 """
 
 from tk_octo.settings import load
@@ -34,6 +34,7 @@ def run_start_task(request: str, console: Console) -> None:
     if problem is not None:
         bad(console, problem)
     language = settings.answer_language
+    claude = Claude(TASK_TYPES, answer_language=language)
     start_task.run(
         request,
         console,
@@ -43,9 +44,10 @@ def run_start_task(request: str, console: Console) -> None:
         tasks=TaskDatabase(),
         advisors=AdvisorSet(
             {
-                "claude": Claude(TASK_TYPES, answer_language=language),
+                "claude": claude,
                 "codex": Codex(TASK_TYPES, answer_language=language),
-            }
+            },
+            planners={"claude": claude},
         ),
         backlogs=BacklogFiles(),
     )

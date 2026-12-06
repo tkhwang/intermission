@@ -46,12 +46,20 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다. task 를 이어서 시작할 때는 입력한 글이 task 의 title 아래 `Note:` 줄로 덧붙고, 비워 둘 수 있습니다.
 5. summary 를 읽고 Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다. 이어서 시작하는 task 의 summary 는 `Action: resume_task` 로 시작하고 `Tabs:` 줄로 끝납니다. 그 branch 의 폴더에서 이미 일하는 tab 이 나오고, agent 가 일하는 중이면 `(working)` 이 붙어 agent 를 하나 더 붙이는지 볼 수 있습니다.
 
-`/start-task` 뒤에 아무것도 적지 않으면 tk-octo 는 space 를 고른 뒤 할 일을 어떻게 정할지 묻습니다: 직접 쓰거나, agent 에게 제안받습니다. 제안받을 때는 이렇게 됩니다.
+`/start-task` 뒤에 아무것도 적지 않으면 tk-octo 는 space 를 고른 뒤 어떻게 시작할지 묻습니다: `I know what to do` (직접 쓰기), `Shape an idea` (아이디어를 agent 와 대화로 다듬기), `Get suggestions` (agent 에게 제안받기). 제안받을 때는 이렇게 됩니다.
 
 1. agent 를 고릅니다: claude 나 codex. 그 agent 가 할 일을 제안하고, 고른 일도 맡습니다. grok 은 아직 제안할 수 없어서, 고르면 이유를 보이고 다시 묻습니다.
 2. agent 가 아무것도 바꾸지 않고 project 를 한 번 읽습니다: 코드와 문서, 최근 commit, task 기록, backlog. backlog 는 나중에 할 일을 모은 파일 (`docs/backlog.md`, 또는 저장소의 `docs/agents/tk-workflow.md` 가 정한 곳) 이고, agent 는 그 항목을 먼저 고려하며 거기서 가져온 일의 근거에 backlog 를 답니다. 그리고 시작할 일 3–5개를 이유와 근거 파일과 함께 답합니다. 답은 `/settings` 에서 고른 답변 언어로 씁니다 (고르기 전에는 English). 몇 분 걸릴 수 있고, Ctrl+C 로 취소합니다.
 3. 하나를 고릅니다. 언제나 제안에서 이름을 딴 새 branch 에서 시작하고 (`fix/login-retry`), 그 이름을 쓸 수 없으면 다른 이름을 묻습니다. 이미 task 가 있는 branch 의 일은 목록에서 빠집니다.
 4. `Why:` 와 `Evidence:` 줄이 더해진 summary 를 읽고 확인합니다. agent 도 같은 summary 를 받습니다.
+
+아이디어를 agent 와 다듬을 때는 이렇게 됩니다.
+
+1. 대화할 agent 를 고릅니다: claude (지금은 claude 만 대화로 정할 수 있습니다).
+2. 아이디어를 대략적인 그대로 입력합니다.
+3. 같은 terminal 에 claude 가 열립니다. claude 는 project 를 읽기만 하고 아무것도 바꾸지 않습니다: 파일, 명령, 사용자의 hook 이나 MCP 서버를 쓰지 않습니다. 대화로 다듬습니다. claude 는 하나의 일로 할지, 동시에 진행할 여러 일 (일마다 branch 하나) 로 나눌지 제안하고, 다른 일이 끝나야 할 수 있는 일은 나중 일로 남겨 시작하지 않습니다. 동의하면 claude 가 계획을 tk-octo 에 넘깁니다. 그다음 claude 를 끝냅니다 (`/exit`). 대화는 남으므로 `claude --resume` 으로 다시 열 수 있습니다.
+4. 일을 맡을 agent 를 고릅니다: claude, codex, grok 가운데 하나이고, 모든 일을 같은 agent 가 맡습니다.
+5. 일마다 `Why:`, `Evidence:`, `Details:` 줄이 붙은 summary 와 나중 일을 읽고 한 번에 확인합니다. agent 는 저마다 자기 summary 를 받고, 거기에는 나중 일도 들어 있습니다.
 
 그다음 tk-octo 는 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보냅니다. agent 가 시작하면서 질문에서 멈추면 tk-octo 가 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
 

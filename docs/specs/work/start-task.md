@@ -1,6 +1,6 @@
 # `/start-task`: 작업 시작하기
 
-message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나에서 coding agent 를 시작하고, 그 일을 ontology 의 `Task` 로 기록한다. 할 일은 사용자가 쓰거나, coding agent 가 project 를 읽고 제안한 일 가운데서 고른다 (아래 "제안받기" 절). 사용자가 시작한 Task 의 branch 를 고르면 그 Task 를 이어서 시작한다 (아래 "이어서 시작하기" 절). 코드는 `src/tk_octo/work/` 에 있다.
+message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나에서 coding agent 를 시작하고, 그 일을 ontology 의 `Task` 로 기록한다. 할 일은 사용자가 쓰거나, 아이디어를 coding agent 와 대화로 다듬어 정하거나 (아래 "대화로 정하기" 절), coding agent 가 project 를 읽고 제안한 일 가운데서 고른다 (아래 "제안받기" 절). 사용자가 시작한 Task 의 branch 를 고르면 그 Task 를 이어서 시작한다 (아래 "이어서 시작하기" 절). 코드는 `src/tk_octo/work/` 에 있다.
 
 ## 필요한 것
 
@@ -10,7 +10,8 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 | Herdr.app 의 terminal (`HC_TERMINAL_ID` 가 있음) | tk-octo 를 실행하는 곳 | `Not in a Herdr terminal: …` |
 | `workbranch` | project, task 폴더와 branch 목록, 새 task 만들기 | `workbranch is not installed: …` |
 | git | 각 project 의 `user.email`, 새 branch 이름 검사, 제안받기에 보일 최근 commit | `git has no user.email in <base>: …` |
-| `claude` 또는 `codex` | 제안받기에서만: headless 로 project 를 읽고 할 일을 제안 | `claude is not installed: suggesting work needs the claude command.` (codex 도 같은 꼴) |
+| `claude` 또는 `codex` | 제안받기: headless 로 project 를 읽고 할 일을 제안 | `claude is not installed: suggesting work needs the claude command.` (codex 도 같은 꼴) |
+| `claude` | 대화로 정하기: tk-octo 의 terminal 에서 사용자와 대화 | `claude is not installed: shaping an idea needs the claude command.` |
 
 - 각 경우 이유 한 줄을 보이고 아무것도 바꾸지 않은 채 message 창으로 돌아온다. message 창, 안내, 끝내기, `--version` 은 이 도구들 없이도 동작한다.
 - herdr CLI (TUI) 는 지원하지 않는다.
@@ -21,7 +22,15 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 1. **space**: Herdr.app 의 space 를 모두 Herdr.app 의 순서대로 `[<project>] <space 이름>` 으로 보인다 (`[tk-octo] octo`). branch 는 보이지 않는다: 같은 task 폴더에서 일하는 space 들도 이름으로 구별되고, branch 는 3번에서 고른다. project 가 아닌 space 는 `[-] <space 이름>` 이다. 그것을 고르면 `<space> is not a workbranch project: choose a space that works in a folder of one.` 을 보이고 다시 묻는다.
 2. **owner**: 그 project 의 첫 repo 의 base worktree 에서 git `user.email` 을 읽는다. 없으면 이유를 보이고 멈춘다.
-   - **할 일을 정하는 길**: 명령 뒤에 할 일을 쓰지 않았으면 제목 `What to do:` 아래 `Write it` 와 `Ask an agent` 가운데 고른다. 앞의 것은 아래 3–7번 그대로이고, 뒤의 것은 "제안받기" 절로 간다. 할 일을 썼으면 묻지 않고 3번으로 간다.
+   - **할 일을 정하는 길**: 명령 뒤에 할 일을 쓰지 않았으면 제목 `How do you want to start?` 아래 세 길 가운데 고른다. 길마다 이름 뒤에 한 줄 설명이 붙고, 이름은 한 열로 맞춘다. 아이디어가 구체적인 순서다.
+
+     | 길 | 설명 | 가는 곳 |
+     |---|---|---|
+     | `I know what to do` | `Write the work and start it.` | 아래 3–7번 |
+     | `Shape an idea` | `Talk it through with an agent; it may split into several tasks.` | "대화로 정하기" 절 |
+     | `Get suggestions` | `An agent reads the backlog and code and suggests work.` | "제안받기" 절 |
+
+     할 일을 썼으면 묻지 않고 3번으로 간다.
 3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)`, completed 면 `(task completed)` 다. completed branch 를 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다. started branch 는 그 Task 의 owner 가 고르면 "이어서 시작하기" 절로 가고, owner 가 아니면 `<branch> is owned by <owner>, not <email>: only its owner resumes its task.` 를 보이고 다시 묻는다.
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
@@ -77,7 +86,7 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 
 ## 제안받기
 
-할 일을 쓰지 않은 `/start-task` 에서 `Ask an agent` 를 고르면, 고른 coding agent 가 project 를 읽고 할 일을 제안하고, 사용자가 하나를 골라 새 branch 에서 시작한다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
+할 일을 쓰지 않은 `/start-task` 에서 `Get suggestions` 를 고르면, 고른 coding agent 가 project 를 읽고 할 일을 제안하고, 사용자가 하나를 골라 새 branch 에서 시작한다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
 
 1. **agent**: `Agents:` 에서 고른다. 그 agent 가 제안도 하고 고른 일도 맡으며, agent 를 다시 묻지 않는다. 제안할 수 없는 agent 는 이유를 보이고 다시 묻는다: 설치되지 않은 agent (`<agent> is not installed: …`) 와 grok (`grok cannot suggest tasks yet: choose claude or codex.`). grok 의 headless 출력과 읽기 전용 강제를 확인하지 못해서다. "직접 쓰기" 에서 grok 은 그대로 쓸 수 있다.
 2. **맥락**: project 의 새 branch 를 tk-octo 가 만들 수 없으면 (repo 마다 base 가 다름) agent 를 부르기 전에 이유를 보이고 멈춘다. 그 project 의 Task (branch, 할 일, 상태), repo 마다 최근 commit 20개 (`git log --oneline`), repo 마다 backlog 를 읽는다. owner email 은 agent 에 넘기지 않는다.
@@ -103,6 +112,45 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 
 - 확인한 버전: claude 2.1.336, codex 0.172.0.
 - agent 가 없거나, exit 0 이 아니거나, 시간이 지나거나, 답이 JSON 이 아니거나 모양이 다르거나, 쓸 수 있는 제안이 없으면 `<agent>: <이유>` 한 줄을 보이고 멈춘다. 기다리는 동안 Ctrl+C 는 agent 를 멈추고 `Cancelled.` 를 보인다. 어느 경우든 작업 트리, DB, tab 은 바뀌지 않는다.
+
+## 대화로 정하기
+
+할 일을 쓰지 않은 `/start-task` 에서 `Shape an idea` 를 고르면, 사용자가 아이디어를 주고 coding agent 와 tk-octo 의 terminal 에서 대화해 할 일을 정한다. 하나의 일로 할 수 있으면 하나, 동시에 진행할 수 있으면 여러 일 (일마다 새 branch) 로 나누고, 앞선 일이 끝나야 할 수 있는 일은 시작하지 않고 "나중 일" 로 남긴다. 나누는 판단은 대화에서 agent 가 제안하고 사용자가 정한다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
+
+1. **대화할 agent**: `Agents:` 에서 고른다. 대화할 수 있는 agent 는 claude 뿐이다. 그 밖의 agent 는 `<agent> cannot shape an idea yet: choose claude.` 를, 설치되지 않은 claude 는 `claude is not installed: shaping an idea needs the claude command.` 를 보이고 다시 묻는다.
+2. **아이디어**: `What is the idea? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다. 명령 뒤에 쓴 글은 아이디어가 아니다 (할 일을 쓰면 길을 묻지 않는다).
+3. **맥락**: project 의 새 branch 를 tk-octo 가 만들 수 없으면 (repo 마다 base 가 다름) agent 를 띄우기 전에 이유를 보이고 멈춘다. 제안받기와 같은 것을 읽는다: 그 project 의 Task (branch, 할 일, 상태), repo 마다 최근 commit 20개, repo 마다 backlog. owner email 은 agent 에 넘기지 않는다.
+4. **대화**: `Opening claude to shape the idea with you. Exit claude once it has handed the plan to tk-octo.` 를 보이고, claude 를 첫 repo 의 base worktree 에서 tk-octo 의 terminal 에 붙여 띄운다 (아래 표). 아이디어가 첫 메시지이고, 지시와 맥락은 system prompt 에 더한다. backlog 는 본문을 넣지 않고 파일 경로만 알려 agent 가 읽게 한다: 지시는 명령의 인자이고 인자의 길이에는 한도가 있다. 시간 제한은 없다. 대화하는 동안 Ctrl+C 는 claude 가 받고 tk-octo 는 기다린다.
+   - **답변 언어**: 제안받기와 같은 설정을 쓴다. English 이면 지시는 언어를 말하지 않는다. 그 밖의 언어면 결과 넘기기 설명 뒤에 `Talk with the user in <언어의 영어 이름>, and write the title, the why, the details and the later work in <언어>. Keep the type, the name and the evidence as described above.` 를 더한다. 그래서 대화와 summary 의 글 (`Request:`, `Why:`, `Details:`, 나중 일) 은 그 언어이고, type·name·evidence 와 summary 의 머리말은 그대로다.
+5. **결과 넘기기**: 사용자가 동의하면 claude 가 tk-octo 의 MCP tool `submit_plan` 을 부른다. tool 은 tk-octo 의 MCP 서버 (`python -m tk_octo.work.plan_server <결과 파일> <task type>...`) 가 제공하고, claude 는 그 서버만 쓴다. 서버는 받은 결과를 검사해 쓸 수 있으면 tk-octo 가 만든 임시 폴더의 결과 파일에 쓰고 (다시 부르면 마지막 것이 결과다), 쓸 수 없으면 이유를 claude 에 돌려주고 파일을 바꾸지 않는다. 결과는 시작할 일 1개 이상과 나중 일 0개 이상이다. 시작할 일마다 `title`, `type` (task type 가운데 하나), `name` (`[A-Za-z0-9._-]`), `why`, `details` (대화에서 정한 범위·결정·뺄 것), `evidence` (읽은 파일 경로) 가 모두 있어야 하고 다른 속성은 없다. 나중 일은 기다리는 것을 적은 한 줄씩이다.
+6. **돌아오기**: 사용자가 claude 를 끝내면 tk-octo 가 결과 파일을 다시 검사해 읽는다: 빈 글, 모르는 type, 쓸 수 없는 이름, 빠진 필드가 있는 일과, 앞의 일과 같은 branch 를 정하는 일은 버리고, 빈 나중 일도 버린다. 시작할 일이 하나도 남지 않으면 `claude: the plan holds no work that can be started` 를 보이고 멈춘다. `submit_plan` 을 한 번도 받아들이지 않고 끝났으면 `Cancelled.` 다. 결과 없이 claude 가 exit 0 이 아니게 끝났으면 `claude: it ended with exit status <N> before a plan was submitted` 를 보이고 멈춘다. 임시 폴더는 어느 경우에도 지운다.
+7. **거르기**: 시작할 일의 type 과 이름이 정하는 branch 가 이미 Task (started 또는 completed) 를 가진 branch 면 그 일을 뺀다 (제안받기의 거르기와 같다). 남은 일이 없으면 `claude planned only work on branches that have a task: shape the idea again, or write what to do.` 를 보이고 멈춘다.
+8. **맡을 agent**: `Agent to do the work:` 에서 `claude`, `codex`, `grok` 가운데 한 번 고른다. 대화한 agent 와 달라도 되고, 시작할 일은 모두 그 agent 가 맡는다.
+9. **branch**: 일마다 아래 "새 branch" 절의 규칙대로 새 branch 를 정한다. 일의 type 과 이름을 먼저 쓰고, 쓸 수 없으면 이름을 묻는다. 같은 결과의 앞선 일이 정한 branch 는 `<branch> is for other work: choose another name.` 를 보이고 다시 묻는다.
+10. **summary**: 일마다 위 일곱 줄에 아래 줄을 더한 summary 를 빈 줄로 나누어 보이고, 나중 일이 있으면 `Not started now, it waits for the work above:` 아래 한 줄씩 보인 뒤, `Start <N> tasks?` (하나면 `Start 1 task?`) 로 한 번 확인한다. `Request:` 는 일의 `title` 이다. 일마다 확인 화면의 summary 와 그 agent 에 보내는 message 가 같다.
+
+    ```text
+    Why: <why>
+    Evidence: <파일들을 ", " 로>     없으면 "(none)"
+    Details: <details>
+    Later, once the work started now is done:     나중 일이 없으면 이 줄부터 없다
+    - <나중 일>
+    ```
+
+묻는 자리 (agent, 아이디어, 맡을 agent, branch 이름, 확인) 에서 Ctrl+C, 입력 끝, 거절은 `Cancelled.` 다. 작업 트리 (base worktree 포함), DB, tab 은 바뀌지 않는다.
+
+확인하면 일마다 차례로 위 흐름의 "확인하면" 과 같이 시작한다 (새 branch, tab, agent 기다리기, `start_task` 기록, summary 보내기). octo 는 나중 일을 파일 (backlog 등) 에 쓰지 않는다.
+
+- 한 일이 실패하면 (branch, tab, agent, 기록 가운데 어디서든) 그 일은 혼자 시작할 때와 같이 정리하고 (기록 실패면 tab 을 닫고 Task 를 남기지 않는다, 만든 branch·폴더는 남는다) 다음 일을 계속 시작한다.
+- 시작하는 동안의 Ctrl+C (바깥 명령 중이든 agent 를 기다리는 중이든) 는 그때의 일을 혼자 시작할 때와 같이 정리하고, 그 뒤의 일은 시작하지 않는다. 이미 시작한 Task 는 그대로 둔다.
+- 끝에 `Results:` 아래 일마다 한 줄을 보인다: 시작한 일은 `Started Task <key> with <agent> in <space>.`, 실패하거나 멈춘 일은 `<branch>: <이유>`, Ctrl+C 로 시작하지 않은 일은 `<branch>: not started: Ctrl+C stopped the rest.` 다. 시작할 일이 하나면 이 줄들 없이 혼자 시작할 때와 같다.
+
+| agent | 실행 | 읽기 전용 | 결과 |
+|---|---|---|---|
+| claude | `claude --append-system-prompt <지시> --settings '{"disableAllHooks":true}' --tools Read,Grep,Glob --strict-mcp-config --mcp-config <임시 폴더의 설정 파일> --allowedTools mcp__tk_octo__submit_plan`, 다른 repo 마다 `--add-dir <base>`, 끝에 `-- <아이디어>`. terminal 에 붙여 실행하고 세션은 남긴다 (`claude --resume` 으로 대화를 다시 볼 수 있다) | 읽는 built-in tool 만 준다. 사용자·project 의 hook 과 MCP 서버는 띄우지 않고 tk-octo 의 서버만 띄운다 (조직의 managed hook 은 그 설정을 따른다). `submit_plan` 은 묻지 않고 부를 수 있다 | MCP 서버가 쓴 결과 파일의 JSON |
+
+- 확인한 버전: claude 2.1.336.
+- codex 와는 대화로 정할 수 없다 (`codex cannot shape an idea yet: choose claude.`). codex 0.174.0 에서 확인한 것: `-s read-only` 는 codex 가 실행하는 shell 명령만 막는다. `-c mcp_servers=…` 와 `-p <profile>` 은 `~/.codex/config.toml` 위에 합쳐질 뿐이라 사용자의 MCP 서버 (바깥을 바꾸는 것 포함) 가 그대로 뜨고, 사용자 설정을 건너뛰는 옵션이 없으며 hook (`notify`, `hooks`) 도 켜진 채다. 읽기 전용을 보장할 수 없어 쓰지 않는다. grok 은 실행마다 MCP 서버를 정할 수 없어 쓰지 않는다.
 
 ## 새 branch
 
@@ -144,13 +192,14 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 ## 바깥 명령
 
 - 모든 바깥 명령은 `src/tk_octo/work/_process.py` 하나에서 부른다. 인자 목록으로 부르고 shell 을 쓰지 않으며, `stdin` 은 비우고 시간 제한을 둔다. 사용자가 쓴 글은 인자 하나로만 넘어간다.
+- 대화로 정하기의 agent 만 다르게 부른다 (`run_attached`): tk-octo 의 terminal 을 그대로 넘겨 사용자가 agent 와 대화하고, 시간 제한이 없으며, 기다리는 동안 Ctrl+C 로 tk-octo 가 멈추지 않는다. 실행하지 못하면 `<명령>: <이유>` 한 줄이다.
 - exit 0 이 아니면 stderr (없으면 stdout) 의 JSON `error` (문자열, 또는 `message` 와 `kind` 를 가진 객체) 를, 없으면 첫 줄을, 그것도 없으면 `exit status <N>` 을 `<명령>: <이유>` 한 줄로 바꾼다. 시간이 지나거나 Ctrl+C 로 끊기거나 JSON 이 깨져도 한 줄 이유가 되고 traceback 은 나오지 않는다.
 
 ## 구조
 
 | 파일 | 맡는 것 |
 |---|---|
-| `flow/` | 흐름이 함께 쓰는 것. class 마다 파일 하나 (`docs/specs/core/project.md` 의 코드 배치) 이고 `flow/__init__.py` 가 모두 다시 내보낸다: 예외 (`Cancelled`, `Failed`), 타입 (`Space`, `Branch`, `Project`, `Tab`, `FoundTab`, `Agent`, `TaskRecord`, `Suggestion`, `SuggestionContext`, `Backlog`), Protocol 여덟 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`, `Advisors`, `Backlogs`). `asking.py` 의 고르기 (`choose`) 와 확인 (`confirm`) 은 console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
+| `flow/` | 흐름이 함께 쓰는 것. class 마다 파일 하나 (`docs/specs/core/project.md` 의 코드 배치) 이고 `flow/__init__.py` 가 모두 다시 내보낸다: 예외 (`Cancelled`, `Failed`: Ctrl+C 로 멈춘 것인지를 `interrupted` 로 함께 가진다), 타입 (`Space`, `Branch`, `Project`, `Tab`, `FoundTab`, `Agent`, `TaskRecord`, `Suggestion`, `SuggestionContext`, `Backlog`, `Plan`), Protocol 여덟 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`, `Advisors`, `Backlogs`). `asking.py` 의 고르기 (`choose`) 와 확인 (`confirm`) 은 console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
 | `start_task.py` | `/start-task` 흐름. `flow` 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
 | `resume.py` | 이어서 시작하기에서 확인하는 것과 그 summary, 이미 열린 tab 의 표시 (`Resume`) |
 | `complete_task.py` | `/complete-task` 흐름 (`docs/specs/work/complete-task.md`). 같은 규칙을 따른다 |
@@ -158,16 +207,18 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 | `herdr_terminal.py` | `herdr.py` 가 읽는 terminal 하나의 폴더와 agent 상태 (`HerdrTerminal`) |
 | `workbranch.py` | workbranch 와 새 branch 이름 규칙 |
 | `git.py` | git |
-| `claude.py` | 제안받기의 claude headless 실행 (`Claude`) |
+| `claude.py` | 제안받기의 claude headless 실행과 대화로 정하기의 claude 대화형 실행 (`Claude`) |
 | `codex.py` | 제안받기의 codex headless 실행 (`Codex`) |
-| `advisor_set.py` | agent 이름으로 `Claude`·`Codex` 를 고르는 `Advisors` 구현 (`AdvisorSet`). 그 밖의 agent (grok) 는 제안할 수 없다 |
+| `advisor_set.py` | agent 이름으로 `Claude`·`Codex` 를 고르는 `Advisors` 구현 (`AdvisorSet`). 그 밖의 agent (grok) 는 제안할 수 없다. 대화로 정하기는 `planners` 로 받은 agent (claude) 만 한다 |
 | `suggest_prompt.py` | 제안받기의 prompt, JSON Schema, 답 검사, 시간 제한. claude 와 codex 가 함께 쓴다. agent 에 넘기는 맥락은 `SuggestionContext` (Task, commit, backlog) 하나이고, 답변 언어는 `Claude`·`Codex` 가 만들어질 때 받아 prompt 에 넘긴다 (`run_start_task` 가 설정에서 읽는다) |
+| `plan_prompt.py` | 대화로 정하기의 지시 (답변 언어 포함), `submit_plan` 의 입력 schema, 결과 검사. MCP 서버와 `Claude` 가 함께 쓴다 |
+| `plan_server.py` | `submit_plan` 하나를 제공하는 의존성 없는 MCP stdio 서버 (`PlanServer`). agent 가 `python -m tk_octo.work.plan_server` 로 띄운다 |
 | `backlog_files.py` | repo 의 tk-workflow config 가 정한 backlog 파일을 읽는 `Backlogs` 구현 (`BacklogFiles`) |
 | `tasks.py` | DB 와 ontology (`start_task`, `complete_task`) |
-| `_process.py` | 바깥 명령 실행과 오류 한 줄 |
+| `_process.py` | 바깥 명령 실행 (`run`, terminal 에 붙인 `run_attached`) 과 오류 한 줄 |
 | `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task`, `run_complete_task` |
 
 ## 테스트
 
 - `tests/test_work.py` 의 흐름 테스트는 Protocol 을 구현한 메모리 안의 가짜로 경로와 상태를 바꾸는 호출의 순서를 본다.
-- 경계 테스트와 전체 테스트는 `tests/conftest.py` 의 가짜 `herdr-app`, `hc`, `workbranch`, `claude`, `codex` 실행 파일과 임시 폴더의 실제 git 저장소를 쓴다. backlog 읽기는 임시 폴더의 실제 파일을 쓴다. 전체 테스트는 설치된 `tk-octo` 를 실제로 띄우고 임시 `HOME`, `XDG_CONFIG_HOME`, `TK_OCTO_DB`, `TK_OCTO_CONFIG` 를 쓴다.
+- 경계 테스트와 전체 테스트는 `tests/conftest.py` 의 가짜 `herdr-app`, `hc`, `workbranch`, `claude`, `codex` 실행 파일과 임시 폴더의 실제 git 저장소를 쓴다. 대화로 정하기의 가짜 claude 는 입력을 읽지 않고, `--mcp-config` 가 정한 실제 MCP 서버를 띄워 `submit_plan` 을 부른다. MCP 서버는 JSON-RPC 메시지로 직접 테스트한다. backlog 읽기는 임시 폴더의 실제 파일을 쓴다. 전체 테스트는 설치된 `tk-octo` 를 실제로 띄우고 임시 `HOME`, `XDG_CONFIG_HOME`, `TK_OCTO_DB`, `TK_OCTO_CONFIG` 를 쓴다.

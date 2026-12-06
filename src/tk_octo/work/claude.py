@@ -1,13 +1,24 @@
-"""Claude Code, asked without its screen to suggest what to start next."""
+"""Claude Code: asked without its screen what to start next, or opened on the
+terminal to shape an idea with the user."""
 
 import json
 import shutil
+import sys
+import tempfile
 from collections.abc import Sequence
+from pathlib import Path
 
 from tk_octo.settings import Language
-from tk_octo.work import suggest_prompt
-from tk_octo.work._process import INTERRUPTED, CommandFailed, run
-from tk_octo.work.flow import Cancelled, Project, Suggestion, SuggestionContext
+from tk_octo.work import plan_prompt, suggest_prompt
+from tk_octo.work._process import INTERRUPTED, CommandFailed, run, run_attached
+from tk_octo.work.flow import (
+    Cancelled,
+    Failed,
+    Plan,
+    Project,
+    Suggestion,
+    SuggestionContext,
+)
 
 # The tools Claude may use while it suggests: they read files and change none.
 READ_ONLY_TOOLS = "Read,Grep,Glob"
@@ -18,7 +29,7 @@ NO_HOOKS = json.dumps({"disableAllHooks": True})
 
 
 class Claude:
-    """The ``claude`` command, run once in print mode for each question."""
+    """The ``claude`` command: in print mode for each question, or on the terminal."""
 
     def __init__(
         self,
@@ -28,16 +39,20 @@ class Claude:
     ) -> None:
         """Ask for work of ``task_types``, waiting up to ``timeout`` seconds.
 
-        The title and the why of the work are asked in ``answer_language``.
+        The title and the why of the work are asked in ``answer_language``, and
+        an idea is shaped in it.
         """
         self.task_types = tuple(task_types)
         self.timeout = timeout
         self.answer_language = answer_language
 
-    def unavailable(self) -> str | None:
-        """Return why Claude cannot suggest work from here, or None when it can."""
+    def unavailable(self, doing: str = "suggesting work") -> str | None:
+        """Return why Claude cannot be used from here, or None when it can.
+
+        ``doing`` names what it is needed for, as the reason says it.
+        """
         if shutil.which("claude") is None:
-            return "claude is not installed: suggesting work needs the claude command."
+            return f"claude is not installed: {doing} needs the claude command."
         return None
 
     def suggest(
@@ -99,3 +114,84 @@ class Claude:
         return suggest_prompt.suggestions(
             "claude", answer["structured_output"], self.task_types
         )
+
+    def plan(self, project: Project, context: SuggestionContext, idea: str) -> Plan:
+        """Open Claude on this terminal to shape ``idea`` with the user, reading only.
+
+        Claude runs in the base worktree of the first repository and may read
+        the others. It has only built-in tools that read, no hooks of the user
+        or the project, and no MCP server but tk-octo's, whose ``submit_plan``
+        it may call without asking: that is how the plan reaches tk-octo. The
+        session is kept, so the user can open the conversation again. Once the
+        user ends Claude, the last plan it submitted is read. Raises
+        ``Cancelled`` when it submitted none, and ``Failed`` when Claude cannot
+        start, ends with an error before submitting a plan, or the plan cannot
+        be used.
+        """
+        try:
+            folder = Path(tempfile.mkdtemp(prefix="tk-octo-plan-"))
+        except OSError as error:
+            raise Failed(f"claude: no folder for the plan: {error.strerror}") from error
+        try:
+            return self._plan_in(folder, project, context, idea)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _plan_in(
+        self, folder: Path, project: Project, context: SuggestionContext, idea: str
+    ) -> Plan:
+        """Shape ``idea`` with Claude, keeping the plan and its server in ``folder``."""
+        plan_file = folder / "plan.json"
+        server = {
+            "type": "stdio",
+            "command": sys.executable,
+            "args": [
+                "-m",
+                "tk_octo.work.plan_server",
+                str(plan_file),
+                *self.task_types,
+            ],
+        }
+        config = folder / "mcp.json"
+        try:
+            config.write_text(
+                json.dumps({"mcpServers": {plan_prompt.SERVER: server}}),
+                encoding="utf-8",
+            )
+        except OSError as error:
+            reason = f"claude: the MCP settings were not written: {error.strerror}"
+            raise Failed(reason) from error
+        command = [
+            "claude",
+            "--append-system-prompt",
+            plan_prompt.instructions(
+                project, context, self.task_types, self.answer_language
+            ),
+            "--settings",
+            NO_HOOKS,
+            "--tools",
+            READ_ONLY_TOOLS,
+            # Only tk-octo's server: no MCP server of the user, whose tools could write.
+            "--strict-mcp-config",
+            "--mcp-config",
+            str(config),
+            "--allowedTools",
+            plan_prompt.CLAUDE_TOOL,
+        ]
+        for base in project.bases[1:]:
+            command += ["--add-dir", str(base)]
+        # The idea is the first message; "--" ends the options, whose lists
+        # would take it in, and keeps an idea that starts with "-" a message.
+        status = run_attached([*command, "--", idea], cwd=project.base)
+        if not plan_file.exists():
+            if status != 0:
+                raise CommandFailed(
+                    f"claude: it ended with exit status {status} "
+                    "before a plan was submitted"
+                )
+            raise Cancelled
+        try:
+            answer = json.loads(plan_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise CommandFailed(f"claude: the plan cannot be read: {error}") from error
+        return plan_prompt.plan("claude", answer, self.task_types)

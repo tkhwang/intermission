@@ -11,6 +11,7 @@ import shlex
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,10 +24,15 @@ REAL_PATH = os.environ.get("PATH", os.defpath)
 # several replies were prepared for the same start, each call takes the next one
 # and the last one stays. A reply may also write files whose paths the call
 # gives, each after the option the reply names, and keep a copy of files it
-# was given. What it read on its standard input is recorded too.
+# was given. What it read on its standard input is recorded too, unless the
+# reply is for a command that works on the terminal: that one leaves the input
+# to whoever reads it next. A reply may also submit plans, as a coding agent
+# does, through the MCP server its ``--mcp-config`` file names, recording what
+# the server answered.
 FAKE_COMMAND = """\
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -52,8 +58,6 @@ with (command.parent / "calls.jsonl").open("a", encoding="utf-8") as calls:
     calls.write(json.dumps(call) + "\\n")
 with (command.parent / "folders.jsonl").open("a", encoding="utf-8") as folders:
     folders.write(json.dumps(os.getcwd()) + "\\n")
-with (command.parent / "inputs.jsonl").open("a", encoding="utf-8") as inputs:
-    inputs.write(json.dumps(sys.stdin.read()) + "\\n")
 replies = [one for one in read("replies.jsonl") if starts_with(call, one["start"])]
 if not replies:
     sys.exit(f"fake {command.name}: no reply was prepared for {call[1:]}")
@@ -61,7 +65,27 @@ start = replies[0]["start"]
 series = [one for one in replies if one["start"] == start]
 turn = len([one for one in read("calls.jsonl") if starts_with(one, start)])
 reply = series[min(turn, len(series)) - 1]
+given = "" if reply.get("attached") else sys.stdin.read()
+with (command.parent / "inputs.jsonl").open("a", encoding="utf-8") as inputs:
+    inputs.write(json.dumps(given) + "\\n")
 time.sleep(reply["sleep"])
+for number, plan in enumerate(reply.get("submit", []), start=1):
+    config = Path(call[call.index("--mcp-config") + 1]).read_text(encoding="utf-8")
+    [server] = json.loads(config)["mcpServers"].values()
+    message = {
+        "jsonrpc": "2.0",
+        "id": number,
+        "method": "tools/call",
+        "params": {"name": "submit_plan", "arguments": plan},
+    }
+    served = subprocess.run(
+        [server["command"], *server["args"]],
+        input=json.dumps(message) + "\\n",
+        capture_output=True,
+        encoding="utf-8",
+    )
+    with (command.parent / "mcp.jsonl").open("a", encoding="utf-8") as answers:
+        answers.write(json.dumps(served.stdout) + "\\n")
 for option in reply.get("keep", []):
     kept = Path(call[call.index(option) + 1]).read_text(encoding="utf-8")
     with (command.parent / "kept.jsonl").open("a", encoding="utf-8") as keeping:
@@ -157,13 +181,18 @@ class Sandbox:
         sleep: float = 0,
         write: dict[str, str] | None = None,
         keep: list[str] | None = None,
+        attached: bool = False,
+        submit: list[object] | None = None,
     ) -> None:
         """Prepare what a fake command does when a call starts with ``start``.
 
         ``start`` is the name of the command, then its first arguments. Replies
         prepared for the same start are given one after another. ``write`` maps
         an option to the text written to the file named after it in the call,
-        and ``keep`` names options whose files are kept for ``kept``.
+        and ``keep`` names options whose files are kept for ``kept``. An
+        ``attached`` command works on the terminal and reads no input. Each
+        plan in ``submit`` is handed to the MCP server of the call's
+        ``--mcp-config``, one after another; ``served`` gives the answers.
         """
         reply = {
             "start": list(start),
@@ -173,6 +202,8 @@ class Sandbox:
             "sleep": sleep,
             "write": write or {},
             "keep": keep or [],
+            "attached": attached,
+            "submit": submit or [],
         }
         with (self.commands / "replies.jsonl").open("a", encoding="utf-8") as replies:
             replies.write(json.dumps(reply) + "\n")
@@ -192,6 +223,17 @@ class Sandbox:
             return []
         lines = log.read_text(encoding="utf-8").splitlines()
         return [json.loads(line) for line in lines]
+
+    def served(self) -> list[list[Any]]:
+        """Return the JSON a server answered to each plan a fake command submitted."""
+        log = self.commands / "mcp.jsonl"
+        if not log.exists():
+            return []
+        lines = log.read_text(encoding="utf-8").splitlines()
+        return [
+            [json.loads(answer) for answer in json.loads(line).splitlines()]
+            for line in lines
+        ]
 
     def kept(self) -> list[str]:
         """Return the text of each file a fake command kept, in order."""

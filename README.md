@@ -46,12 +46,20 @@ At a terminal the window looks like Claude Code's: a framed input box with a lin
 4. Type what the agent should do, if you did not type it after the command. When you resume a task, what you type is added as a `Note:` line under the task's own title instead, and you can leave it empty.
 5. Read the summary and confirm it with Yes (No or Esc cancels). Nothing changes before this. A resumed task's summary starts with `Action: resume_task` and ends with a `Tabs:` line: the tabs that already work in the branch's folder, marked `(working)` while their agent works, so you see whether one more agent joins them.
 
-When you type nothing after `/start-task`, tk-octo asks how to say what to do, after the space: write it yourself, or have an agent suggest it. To have it suggested:
+When you type nothing after `/start-task`, tk-octo asks how you want to start, after the space: `I know what to do` (write it yourself), `Shape an idea` (talk an idea through with an agent) or `Get suggestions` (have an agent suggest it). To have it suggested:
 
 1. Choose the agent: claude or codex. It suggests the work and then does the one you choose. grok cannot suggest work yet; choosing it tells you why and asks again.
 2. The agent reads the project once, without changing anything: its code and documents, its recent commits, its tasks and its backlog. The backlog is the file of work planned for later (`docs/backlog.md`, or where the repository's `docs/agents/tk-workflow.md` names it); the agent weighs its items first and cites the backlog in the evidence of the work it takes from it. It answers with three to five things to start, each with why and the files that show it, written in the answer language you chose with `/settings` (English until you choose). This can take a few minutes; Ctrl+C cancels.
 3. Choose one. It always starts on a new branch, named from the suggestion (`fix/login-retry`); if that name cannot be used, tk-octo asks for another. Work on a branch that already has a task is left out.
 4. Read the summary, now with `Why:` and `Evidence:` lines, and confirm it. The agent gets the same summary.
+
+To shape an idea with an agent:
+
+1. Choose the agent to talk with: claude (the only one that can shape an idea for now).
+2. Type the idea, as rough as it is.
+3. Claude opens in the same terminal, reading the project without changing anything: no file, no command, no hook or MCP server of yours. Talk it through. Claude proposes whether it is one piece of work or several that can run at the same time, each on a branch of its own; work that has to wait for another part is kept as later work and not started. When you agree, Claude hands the plan to tk-octo; then exit Claude (`/exit`). The conversation is kept, so `claude --resume` opens it again.
+4. Choose the agent that does the work: claude, codex or grok, the same for every piece.
+5. Read the summaries, one for each piece of work with `Why:`, `Evidence:` and `Details:` lines, and the later work, then confirm them all at once. Each agent gets its own summary, with the later work in it.
 
 tk-octo then creates the new branch with `workbranch add`, opens a tab in the space with the agent working in the branch's folder, records the task, and sends the summary to the agent as its first message. When the agent stops at a question while it starts, tk-octo shows its screen and presses Enter in it once you agree.
 

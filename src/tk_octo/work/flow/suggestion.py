@@ -9,7 +9,9 @@ class Suggestion:
 
     ``kind`` and ``name`` give the new branch, as in ``feat/login``: ``kind`` is
     one of the task types. ``why`` says why it is worth doing now, and
-    ``evidence`` names the files the agent read that show it.
+    ``evidence`` names the files the agent read that show it. ``details`` say
+    what the user and the agent settled about the work when they shaped it
+    together; suggested work has none.
     """
 
     title: str
@@ -17,3 +19,4 @@ class Suggestion:
     name: str
     why: str
     evidence: tuple[str, ...]
+    details: str = ""

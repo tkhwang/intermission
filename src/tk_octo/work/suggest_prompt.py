@@ -20,7 +20,7 @@ TIMEOUT = 300.0
 MOST = 5
 ASKED = "three to five"
 # The characters a new branch can be named with, as workbranch allows them.
-_NAME = re.compile(r"[A-Za-z0-9._-]+")
+NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def schema(task_types: Sequence[str]) -> dict[str, Any]:
@@ -35,7 +35,7 @@ def schema(task_types: Sequence[str]) -> dict[str, Any]:
         "properties": {
             "title": text,
             "type": {"type": "string", "enum": list(task_types)},
-            "name": {"type": "string", "pattern": f"^{_NAME.pattern}$"},
+            "name": {"type": "string", "pattern": f"^{NAME.pattern}$"},
             "why": text,
             "evidence": {"type": "array", "items": text},
         },
@@ -73,13 +73,6 @@ def prompt(
     The title and the why are asked in ``answer_language``; in English the
     prompt is as it was before the setting.
     """
-    repositories = []
-    for base in project.bases:
-        lines = context.commits.get(base) or ["(no commits yet)"]
-        repositories.append(f"- {base}\n" + "\n".join(f"  {line}" for line in lines))
-    task_lines = [
-        f"- {task.branch} ({task.status}): {task.title}" for task in context.tasks
-    ]
     return "\n".join(
         [
             *_documents(project, context),
@@ -102,13 +95,31 @@ def prompt(
             "- evidence: the paths of the files you read that show it",
             *_language_asks(answer_language),
             "",
-            "Repositories of the project, with their recent commits:",
-            *repositories,
-            "",
-            "Tasks of the project so far:",
-            *(task_lines or ["- (none)"]),
+            *facts(project, context),
         ]
     )
+
+
+def facts(project: Project, context: SuggestionContext) -> list[str]:
+    """Return what the agent is told about ``project``, after what it is asked.
+
+    It names the repositories with their recent commits, and the tasks so far
+    by branch, title and status. Who owns a task is not given.
+    """
+    repositories = []
+    for base in project.bases:
+        lines = context.commits.get(base) or ["(no commits yet)"]
+        repositories.append(f"- {base}\n" + "\n".join(f"  {line}" for line in lines))
+    task_lines = [
+        f"- {task.branch} ({task.status}): {task.title}" for task in context.tasks
+    ]
+    return [
+        "Repositories of the project, with their recent commits:",
+        *repositories,
+        "",
+        "Tasks of the project so far:",
+        *(task_lines or ["- (none)"]),
+    ]
 
 
 def _language_asks(answer_language: Language) -> list[str]:
@@ -189,14 +200,14 @@ def suggestions(agent: str, answer: Any, task_types: Sequence[str]) -> list[Sugg
     listed = answer.get("suggestions") if isinstance(answer, dict) else None
     if not isinstance(listed, list):
         raise CommandFailed(f"{agent}: the answer is not what was expected")
-    found = [one for one in map(_suggestion, listed) if one is not None]
+    found = [one for one in map(suggestion, listed) if one is not None]
     found = [one for one in found if one.kind in task_types]
     if not found:
         raise CommandFailed(f"{agent}: it suggested nothing that can be started")
     return found[:MOST]
 
 
-def _suggestion(item: Any) -> Suggestion | None:
+def suggestion(item: Any) -> Suggestion | None:
     """Return ``item`` as a suggestion, or None when it is not a whole one."""
     if not isinstance(item, dict):
         return None
@@ -209,7 +220,7 @@ def _suggestion(item: Any) -> Suggestion | None:
         isinstance(path, str) for path in evidence
     ):
         return None
-    if not _NAME.fullmatch(name) or name in (".", ".."):
+    if not NAME.fullmatch(name) or name in (".", ".."):
         return None
     paths = tuple(path.strip() for path in evidence if path.strip())
     return Suggestion(title, kind, name, why, paths)

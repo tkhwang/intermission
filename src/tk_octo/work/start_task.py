@@ -1,11 +1,14 @@
 """The /start-task flow: choose what to start, confirm it, then start it.
 
-What to do is written by the user, or chosen from the work a coding agent
-suggests after it read the project. A branch whose task its owner started is
-resumed instead: another agent works on that task, and nothing is recorded.
-Choosing changes nothing. Once the user has confirmed, the steps run in this
-order: create the branch when it is new, open a tab, start the agent, record
-the task when it is new, send the summary.
+What to do is written by the user, shaped from an idea with a coding agent,
+or chosen from the work an agent suggests after it read the project: the user
+chooses how to start among the ``WAYS``. Shaping an idea may give several
+pieces of work, each started on a new branch of its own. A branch whose task
+its owner started is resumed instead: another agent works on that task, and
+nothing is recorded. Choosing changes nothing. Once the user has confirmed,
+the steps run in this order for each piece of work: create the branch when it
+is new, open a tab, start the agent, record the task when it is new, send the
+summary.
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -22,6 +25,7 @@ from tk_octo.work.flow import (
     Cancelled,
     Console,
     Failed,
+    Plan,
     Project,
     Projects,
     Space,
@@ -42,10 +46,22 @@ from tk_octo.work.resume import Resume
 
 # How many recent commits of each repository an agent is shown to suggest work.
 RECENT_COMMITS = 20
-# The two ways to say what to do, when the command did not say it.
-WAYS = ("Write it", "Ask an agent")
+# How the user starts, when the command did not say what to do: each way is a
+# name and what it does, from the most settled idea to none at all.
+WAYS_QUESTION = "How do you want to start?"
+WAYS = (
+    ("I know what to do", "Write the work and start it."),
+    (
+        "Shape an idea",
+        "Talk it through with an agent; it may split into several tasks.",
+    ),
+    ("Get suggestions", "An agent reads the backlog and code and suggests work."),
+)
+WRITE, SHAPE, SUGGEST = range(len(WAYS))
 # What the user is asked to add for the agent that resumes a task.
 NOTE_QUESTION = "Anything to add? (Enter skips) "
+# What the user is asked for to shape it with an agent.
+IDEA_QUESTION = "What is the idea? "
 
 
 @dataclass(frozen=True)
@@ -61,6 +77,8 @@ class Start:
     new: bool = False
     why: str = ""
     evidence: tuple[str, ...] = ()
+    details: str = ""
+    later: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -71,7 +89,9 @@ class Start:
     def summary(self) -> str:
         """What is started, as the user confirms it and as the agent gets it.
 
-        Work an agent suggested also says why, and which files show it.
+        Work an agent suggested or shaped also says why, and which files show
+        it. Shaped work adds what the conversation settled about it, and the
+        work that waits until the work started now is done.
         """
         lines = [
             "Action: start_task",
@@ -85,6 +105,11 @@ class Start:
         if self.why:
             lines.append(f"Why: {self.why}")
             lines.append(f"Evidence: {', '.join(self.evidence) or '(none)'}")
+        if self.details:
+            lines.append(f"Details: {self.details}")
+        if self.later:
+            lines.append("Later, once the work started now is done:")
+            lines += [f"- {work}" for work in self.later]
         return "\n".join(lines)
 
 
@@ -95,14 +120,16 @@ def _ask_new_branch(
     accounts: Accounts,
     tasked: Collection[str],
     suggested: Suggestion | None = None,
+    planned: Collection[str] = (),
 ) -> Branch:
     """Ask for the type and the name of a new branch, and return what it will be.
 
     Nothing is made yet. A type or a name that cannot be used is asked again,
     with the reason: a branch in ``tasked`` already has a task, started or
-    completed. The type and the name of ``suggested`` are tried first, without
-    asking; the name is asked only when it cannot be used. Raises ``Failed``
-    when the project gets no new branch.
+    completed, and one in ``planned`` is taken by other work started with it.
+    The type and the name of ``suggested`` are tried first, without asking;
+    the name is asked only when it cannot be used. Raises ``Failed`` when the
+    project gets no new branch.
     """
     parent = projects.parent_branch(project)
     task_type = None
@@ -131,6 +158,9 @@ def _ask_new_branch(
             continue
         if branch.name in tasked:
             bad(console, f"{branch.name} already has a task: choose another name.")
+            continue
+        if branch.name in planned:
+            bad(console, f"{branch.name} is for other work: choose another name.")
             continue
         problem = accounts.branch_problem(project, branch.name)
         if problem is None:
@@ -261,9 +291,16 @@ def _ask_note(console: Console, request: str) -> str:
     return request.strip() or console.ask(NOTE_QUESTION).strip()
 
 
-def _choose_way(console: Console) -> bool:
-    """Ask how to say what to do, and return whether an agent suggests it."""
-    return choose(console, "What to do:", WAYS) == 1
+def _way_lines() -> list[str]:
+    """Name each way and say what it does, the names lined up in a column."""
+    width = max(len(name) for name, _ in WAYS)
+    return [f"{name:<{width}}  {does}" for name, does in WAYS]
+
+
+def _choose_way(console: Console) -> int:
+    """Ask how the user starts, and return the way: one of ``WRITE``, ``SHAPE``
+    and ``SUGGEST``."""
+    return choose(console, WAYS_QUESTION, _way_lines())
 
 
 def _choose_advisor(console: Console, tasks: Tasks, advisors: Advisors) -> str:
@@ -277,6 +314,42 @@ def _choose_advisor(console: Console, tasks: Tasks, advisors: Advisors) -> str:
             console, "Agents:", kinds, lambda index: advisors.unavailable(kinds[index])
         )
     ]
+
+
+def _choose_planner(console: Console, tasks: Tasks, advisors: Advisors) -> str:
+    """Ask for the agent that shapes the idea with the user.
+
+    An agent that cannot shape an idea is refused with the reason.
+    """
+    kinds = tasks.agents()
+    return kinds[
+        choose(
+            console, "Agents:", kinds, lambda index: advisors.cannot_plan(kinds[index])
+        )
+    ]
+
+
+def _ask_idea(console: Console) -> str:
+    """Return the idea the user shapes with an agent, asked until it is not blank."""
+    idea = ""
+    while not idea:
+        idea = console.ask(IDEA_QUESTION).strip()
+    return idea
+
+
+def _context(
+    console: Console,
+    project: Project,
+    accounts: Accounts,
+    records: Sequence[TaskRecord],
+    backlogs: Backlogs,
+) -> SuggestionContext:
+    """Return what an agent is told about ``project``: its tasks, the recent
+    commits and the backlog of each repository."""
+    commits = {
+        base: accounts.recent_commits(base, RECENT_COMMITS) for base in project.bases
+    }
+    return SuggestionContext(records, commits, _backlogs(console, project, backlogs))
 
 
 def _label(suggestion: Suggestion) -> str:
@@ -327,18 +400,13 @@ def _suggest(
     """
     # A project that gets no new branch cannot start a suggestion: say so first.
     projects.parent_branch(project)
-    commits = {
-        base: accounts.recent_commits(base, RECENT_COMMITS) for base in project.bases
-    }
-    planned = _backlogs(console, project, backlogs)
+    context = _context(console, project, accounts, records, backlogs)
     with waiting(
         console,
         f"Asking {agent} what to start next in {project.name}",
         "This can take a few minutes; Ctrl+C cancels.",
     ):
-        found = advisors.suggest(
-            agent, project, SuggestionContext(records, commits, planned)
-        )
+        found = advisors.suggest(agent, project, context)
     tasked = {record.branch for record in records}
     left = [one for one in found if not _has_a_task(one, project, projects, tasked)]
     if not left:
@@ -349,6 +417,102 @@ def _suggest(
     info(console, f"Suggestions of {agent}:")
     console.show(_describe(left))
     return left[choose(console, "Start which?", [_label(one) for one in left])]
+
+
+def _shape(
+    console: Console,
+    agent: str,
+    project: Project,
+    projects: Projects,
+    accounts: Accounts,
+    advisors: Advisors,
+    records: Sequence[TaskRecord],
+    backlogs: Backlogs,
+) -> Plan:
+    """Have the user shape an idea with ``agent`` in ``project``, and return the plan.
+
+    The agent is told the tasks of the project, the recent commits and the
+    backlog of each repository. Work on a branch that already has a task is
+    left out. Raises ``Cancelled`` when the user leaves a question or settles
+    on no plan, and ``Failed`` when no work is left to start.
+    """
+    idea = _ask_idea(console)
+    # A project that gets no new branch cannot start the plan: say so first.
+    projects.parent_branch(project)
+    context = _context(console, project, accounts, records, backlogs)
+    info(
+        console,
+        f"Opening {agent} to shape the idea with you. "
+        f"Exit {agent} once it has handed the plan to tk-octo.",
+    )
+    plan = advisors.plan(agent, project, context, idea)
+    tasked = {record.branch for record in records}
+    left = tuple(
+        one for one in plan.work if not _has_a_task(one, project, projects, tasked)
+    )
+    if not left:
+        raise Failed(
+            f"{agent} planned only work on branches that have a task: "
+            "shape the idea again, or write what to do."
+        )
+    return Plan(left, plan.later)
+
+
+def _plan_starts(
+    console: Console,
+    plan: Plan,
+    space: Space,
+    project: Project,
+    projects: Projects,
+    accounts: Accounts,
+    tasks: Tasks,
+    tasked: Collection[str],
+    owner: str,
+) -> list[Start]:
+    """Ask for the agent that does the work of ``plan``, and name a branch for each.
+
+    Each piece of work gets a new branch named after it, and no two the same.
+    """
+    kinds = tasks.agents()
+    agent = kinds[choose(console, "Agent to do the work:", kinds)]
+    starts: list[Start] = []
+    for work in plan.work:
+        planned = [start.branch.name for start in starts]
+        branch = _ask_new_branch(
+            console, project, projects, accounts, tasked, work, planned
+        )
+        starts.append(
+            Start(
+                work.title,
+                space,
+                project,
+                branch,
+                agent,
+                owner,
+                new=True,
+                why=work.why,
+                evidence=work.evidence,
+                details=work.details,
+                later=plan.later,
+            )
+        )
+    return starts
+
+
+def _confirm_starts(
+    console: Console, starts: Sequence[Start], later: Sequence[str]
+) -> None:
+    """Show what each piece of work starts, and the work that waits, then confirm.
+
+    Raises ``Cancelled`` when the user does not confirm.
+    """
+    console.show("\n\n".join(start.summary for start in starts))
+    if later:
+        info(console, "Not started now, it waits for the work above:")
+        console.show("\n".join(f"- {work}" for work in later))
+    count = len(starts)
+    if not confirm(console, f"Start {count} task{'s' if count > 1 else ''}?"):
+        raise Cancelled
 
 
 def _backlogs(
@@ -399,21 +563,33 @@ def _plan(
     tasks: Tasks,
     advisors: Advisors,
     backlogs: Backlogs,
-) -> Start | Resume:
+) -> list[Start] | Resume:
     """Ask what to start, show the summary, and return it once it is confirmed.
 
-    When the command did not say what to do, the user writes it or has an
-    agent suggest it. A branch whose task the user started resumes that task,
-    with what the user adds, and shows the tabs that already work in its
-    folder. Nothing is changed here. Raises ``Cancelled`` when the user leaves
-    a question or refuses the summary, and ``Failed`` when the task cannot be
-    started as things are.
+    When the command did not say what to do, the user writes it, shapes an
+    idea with an agent, or has an agent suggest it. A shaped idea may start
+    several pieces of work, all confirmed at once. A branch whose task the
+    user started resumes that task, with what the user adds, and shows the
+    tabs that already work in its folder. Nothing is changed here. Raises
+    ``Cancelled`` when the user leaves a question or refuses the summary, and
+    ``Failed`` when the task cannot be started as things are.
     """
     space, project = _choose_space(console, spaces, projects)
     owner = _owner(accounts, project)
     records = tasks.records_of(project.name)
     tasked = {record.branch: record for record in records}
-    if not request.strip() and _choose_way(console):
+    way = _choose_way(console) if not request.strip() else WRITE
+    if way == SHAPE:
+        planner = _choose_planner(console, tasks, advisors)
+        plan = _shape(
+            console, planner, project, projects, accounts, advisors, records, backlogs
+        )
+        starts = _plan_starts(
+            console, plan, space, project, projects, accounts, tasks, tasked, owner
+        )
+        _confirm_starts(console, starts, plan.later)
+        return starts
+    if way == SUGGEST:
         agent = _choose_advisor(console, tasks, advisors)
         chosen = _suggest(
             console, agent, project, projects, accounts, advisors, records, backlogs
@@ -446,7 +622,7 @@ def _plan(
     console.show(start.summary)
     if not confirm(console, "Start?"):
         raise Cancelled
-    return start
+    return start if isinstance(start, Resume) else [start]
 
 
 def _close(spaces: Spaces, tab: Tab, reason: str) -> str:
@@ -538,6 +714,103 @@ def _start_and_record(
     return agent
 
 
+@dataclass(frozen=True)
+class _Outcome:
+    """How starting one piece of work went: the line that says so, whether its
+    agent runs with its task, and whether the user stopped it with Ctrl+C."""
+
+    line: str
+    started: bool = False
+    stopped: bool = False
+
+
+def _launch(
+    start: Start | Resume,
+    console: Console,
+    spaces: Spaces,
+    projects: Projects,
+    tasks: Tasks,
+) -> _Outcome:
+    """Start the agent of ``start`` and send it the summary, saying how it went.
+
+    The branch is made first when it is new, and a new task is recorded once
+    its agent runs. A task completed while the user confirmed is not resumed.
+    A step that fails is shown with its reason, and the outcome says so;
+    Ctrl+C while the agent starts closes its tab and is raised again.
+    """
+
+    def failed_with(text: str, failed: Failed | None = None) -> _Outcome:
+        bad(console, text)
+        stopped = failed is not None and failed.interrupted
+        return _Outcome(f"{start.branch.name}: {text}", stopped=stopped)
+
+    if isinstance(start, Resume):
+        try:
+            reason = _still_started(start, tasks)
+        except Failed as failed:
+            return failed_with(str(failed), failed)
+        if reason:
+            return failed_with(reason)
+    if isinstance(start, Start) and start.new:
+        info(console, f"Creating {start.branch.name} with workbranch...")
+        try:
+            projects.add(start.project, start.branch)
+        except Failed as failed:
+            return failed_with(f"Creating {start.branch.name} failed: {failed}", failed)
+    info(console, f"Starting {start.agent} in {start.space.name}...")
+    try:
+        tab = spaces.open_tab(
+            start.space, start.branch.folder, start.branch.name, start.agent
+        )
+    except Failed as failed:
+        return failed_with(f"No tab was opened: {failed}", failed)
+    try:
+        agent = _start_and_record(start, tab, spaces, tasks)
+    except Failed as failed:
+        return failed_with(_close(spaces, tab, str(failed)), failed)
+    except KeyboardInterrupt:
+        # An agent stopped before it is ready, or before its task is recorded,
+        # does not stay.
+        bad(console, _close(spaces, tab, f"{start.agent} was stopped."))
+        raise
+    _send_summary(start, agent, console, spaces)
+    done = "Resumed" if isinstance(start, Resume) else "Started"
+    line = f"{done} Task {start.key} with {start.agent} in {start.space.name}."
+    good(console, line)
+    return _Outcome(line, started=True)
+
+
+def _launch_all(
+    starts: Sequence[Start],
+    console: Console,
+    spaces: Spaces,
+    projects: Projects,
+    tasks: Tasks,
+) -> None:
+    """Start each piece of work in turn, then say on one line each how it went.
+
+    A piece of work that fails is cleaned up as one started alone, and the
+    rest still start. Ctrl+C stops the piece of work it falls on, as when it
+    starts alone, and none after it is started; tasks already started stay.
+    """
+    outcomes: list[_Outcome] = []
+    for start in starts:
+        try:
+            outcome = _launch(start, console, spaces, projects, tasks)
+        except KeyboardInterrupt:
+            outcome = _Outcome(
+                f"{start.branch.name}: {start.agent} was stopped.", stopped=True
+            )
+        outcomes.append(outcome)
+        if outcome.stopped:
+            break
+    info(console, "Results:")
+    for outcome in outcomes:
+        (good if outcome.started else bad)(console, outcome.line)
+    for start in starts[len(outcomes) :]:
+        bad(console, f"{start.branch.name}: not started: Ctrl+C stopped the rest.")
+
+
 def run(
     request: str,
     console: Console,
@@ -551,20 +824,24 @@ def run(
     """Start the work that ``request`` describes, and ask for what it lacks.
 
     The user chooses a space, a branch and an agent, and confirms the summary.
-    Without ``request``, the user may instead have an agent suggest the work: it
-    then starts on a new branch named after the suggestion.
+    Without ``request``, the user may instead shape an idea with an agent,
+    which can give several pieces of work, or have an agent suggest the work:
+    either starts on new branches named after the work.
     Until then nothing is changed: leaving a question shows ``Cancelled.`` and
     anything that stands in the way is shown as a reason on one line.
 
-    Then the agent is started in a new tab of the space, the task is recorded,
-    and the summary is sent to the agent. The task is recorded only for an
-    agent that runs, and an agent whose task cannot be recorded is closed
-    again. An agent that did not get the summary keeps running with its task.
-    A resumed task is not recorded: its agent is started and gets the summary.
-    A task completed while the user confirmed is not resumed.
+    Then, for each piece of work, the agent is started in a new tab of the
+    space, the task is recorded, and the summary is sent to the agent. The
+    task is recorded only for an agent that runs, and an agent whose task
+    cannot be recorded is closed again. An agent that did not get the summary
+    keeps running with its task. A resumed task is not recorded: its agent is
+    started and gets the summary. A task completed while the user confirmed
+    is not resumed. Several pieces of work start one after another: one that
+    fails does not stop the rest, Ctrl+C does, and each ends with a line that
+    says how it went.
     """
     try:
-        start = _plan(
+        starts = _plan(
             request, console, spaces, projects, accounts, tasks, advisors, backlogs
         )
     except Cancelled:
@@ -573,39 +850,8 @@ def run(
     except Failed as failed:
         bad(console, str(failed))
         return
-    if isinstance(start, Resume):
-        try:
-            reason = _still_started(start, tasks)
-        except Failed as failed:
-            reason = str(failed)
-        if reason:
-            bad(console, reason)
-            return
-    if isinstance(start, Start) and start.new:
-        info(console, f"Creating {start.branch.name} with workbranch...")
-        try:
-            projects.add(start.project, start.branch)
-        except Failed as failed:
-            bad(console, f"Creating {start.branch.name} failed: {failed}")
-            return
-    info(console, f"Starting {start.agent} in {start.space.name}...")
-    try:
-        tab = spaces.open_tab(
-            start.space, start.branch.folder, start.branch.name, start.agent
-        )
-    except Failed as failed:
-        bad(console, f"No tab was opened: {failed}")
+    if isinstance(starts, Resume) or len(starts) == 1:
+        start = starts if isinstance(starts, Resume) else starts[0]
+        _launch(start, console, spaces, projects, tasks)
         return
-    try:
-        agent = _start_and_record(start, tab, spaces, tasks)
-    except Failed as failed:
-        bad(console, _close(spaces, tab, str(failed)))
-        return
-    except KeyboardInterrupt:
-        # An agent stopped before it is ready, or before its task is recorded,
-        # does not stay.
-        bad(console, _close(spaces, tab, f"{start.agent} was stopped."))
-        raise
-    _send_summary(start, agent, console, spaces)
-    done = "Resumed" if isinstance(start, Resume) else "Started"
-    good(console, f"{done} Task {start.key} with {start.agent} in {start.space.name}.")
+    _launch_all(starts, console, spaces, projects, tasks)
