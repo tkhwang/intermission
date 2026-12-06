@@ -1,8 +1,9 @@
 """Running the outside commands: Herdr, workbranch and git.
 
 A command is started without a shell, is given no input, and must finish in a
-limited time. Whatever goes wrong becomes a ``CommandFailed``, whose message is
-the reason on one line.
+limited time, unless it runs on the terminal for the user to work with.
+Whatever goes wrong becomes a ``CommandFailed``, whose message is the reason
+on one line.
 """
 
 import json
@@ -35,6 +36,7 @@ class CommandFailed(Failed):
         """Keep the reason as the message, and the error code beside it."""
         super().__init__(reason)
         self.code = code
+        self.interrupted = code == INTERRUPTED
 
 
 def _one_line(text: object) -> str:
@@ -107,6 +109,29 @@ def run(
     if done.returncode != 0:
         raise _failure(name, done)
     return done.stdout
+
+
+def run_attached(command: Sequence[str], *, cwd: Path | None = None) -> int:
+    """Run ``command`` on this terminal until it ends, and return its exit status.
+
+    Unlike ``run``, the command takes the terminal over: it reads the keys the
+    user types and prints straight to the screen, for as long as it likes. It
+    is started without a shell, in folder ``cwd``. Ctrl+C belongs to the
+    command while it runs: the terminal sends it to tk-octo as well, which
+    keeps waiting instead of stopping. Raises ``CommandFailed`` when the command
+    cannot be started.
+    """
+    name = command[0]
+    try:
+        process = subprocess.Popen(command, cwd=cwd)
+    except OSError as error:
+        reason = _one_line(error.strerror or error)
+        raise CommandFailed(f"{name}: {reason}", NOT_STARTED) from error
+    while True:
+        try:
+            return process.wait()
+        except KeyboardInterrupt:
+            continue
 
 
 def run_json(command: Sequence[str], *, timeout: float = TIMEOUT) -> Any:

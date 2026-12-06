@@ -21,6 +21,7 @@ from tk_octo.work.flow.chooser import Chooser
 from tk_octo.work.flow.console import Console
 from tk_octo.work.flow.failed import Failed
 from tk_octo.work.flow.found_tab import FoundTab
+from tk_octo.work.flow.plan import Plan
 from tk_octo.work.flow.project import Project
 from tk_octo.work.flow.projects import Projects
 from tk_octo.work.flow.space import Space
@@ -45,6 +46,7 @@ __all__ = [
     "Console",
     "Failed",
     "FoundTab",
+    "Plan",
     "Project",
     "Projects",
     "Space",

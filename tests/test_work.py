@@ -21,7 +21,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from prompt_toolkit.input import PipeInput, create_pipe_input
@@ -32,12 +32,14 @@ from tk_octo.settings import Language
 from tk_octo.tui import Screen
 from tk_octo.work import (
     Cancelled,
+    _process,
     complete_task,
+    plan_prompt,
     run_start_task,
     start_task,
     suggest_prompt,
 )
-from tk_octo.work._process import CommandFailed, run
+from tk_octo.work._process import CommandFailed, run, run_attached
 from tk_octo.work.advisor_set import AdvisorSet
 from tk_octo.work.backlog_files import LIMIT, BacklogFiles
 from tk_octo.work.claude import Claude
@@ -48,6 +50,7 @@ from tk_octo.work.flow import (
     Branch,
     Failed,
     FoundTab,
+    Plan,
     Project,
     Space,
     Suggestion,
@@ -284,6 +287,18 @@ def workbranch_lists(
 def git(*args: str | Path) -> None:
     """Run the real git of the sandbox."""
     subprocess.run(["git", *args], capture_output=True, timeout=TIMEOUT, check=True)
+
+
+def git_status(base: Path) -> str:
+    """Return what the real git says changed in the worktree at ``base``."""
+    done = subprocess.run(
+        ["git", "-C", str(base), "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=True,
+    )
+    return done.stdout
 
 
 def test_herdr_is_unavailable_when_it_is_not_installed() -> None:
@@ -1859,6 +1874,29 @@ def test_agent_is_asked_in_the_answer_language(
     assert (KOREAN_ASK in told) is (language is Language.KOREAN)
 
 
+@pytest.mark.parametrize("language", [None, Language.ENGLISH, Language.KOREAN])
+def test_claude_shapes_an_idea_in_the_answer_language(
+    sandbox: "Sandbox", tmp_path: Path, language: Language | None
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_plans(sandbox, {"work": [GOOD_WORK], "later": []})
+    if language is None:
+        claude = Claude(TASK_TYPES)
+    else:
+        claude = Claude(TASK_TYPES, answer_language=language)
+
+    claude.plan(project, SuggestionContext(), "retry logins")
+
+    [call] = sandbox.calls()
+    told = call[call.index("--append-system-prompt") + 1]
+    asked = (
+        "Talk with the user in Korean, and write the title, the why, the\n"
+        "details and the later work in Korean."
+    )
+    assert (asked in told) is (language is Language.KOREAN)
+    assert "Talk with the user in English" not in told
+
+
 def test_claude_suggestions_that_are_not_whole_are_left_out(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -2183,6 +2221,432 @@ def test_advisor_set_refuses_grok_and_never_calls_it(sandbox: "Sandbox") -> None
     assert sandbox.calls() == []
 
 
+GOOD_WORK = {
+    "title": "Retry the login when the token expired",
+    "type": "fix",
+    "name": "login-retry",
+    "why": "Users are logged out after an hour.",
+    "details": "Retry once with a fresh token; leave the refresh flow alone.",
+    "evidence": ["src/login.py"],
+}
+
+
+def test_plan_reads_the_work_to_start_and_the_work_to_wait() -> None:
+    second = {**GOOD_WORK, "type": "feat", "name": "login-audit", "evidence": []}
+    answer = {"work": [GOOD_WORK, second], "later": ["  Remove the old login  "]}
+
+    found = plan_prompt.plan("claude", answer, TASK_TYPES)
+
+    assert found.work == (
+        Suggestion(
+            "Retry the login when the token expired",
+            "fix",
+            "login-retry",
+            "Users are logged out after an hour.",
+            ("src/login.py",),
+            "Retry once with a fresh token; leave the refresh flow alone.",
+        ),
+        Suggestion(
+            "Retry the login when the token expired",
+            "feat",
+            "login-audit",
+            "Users are logged out after an hour.",
+            (),
+            "Retry once with a fresh token; leave the refresh flow alone.",
+        ),
+    )
+    assert found.later == ("Remove the old login",)
+
+
+def test_plan_leaves_out_work_that_is_not_whole_or_names_a_branch_twice() -> None:
+    broken = [
+        {**GOOD_WORK, "details": "  "},
+        {key: value for key, value in GOOD_WORK.items() if key != "details"},
+        {**GOOD_WORK, "type": "magic"},
+        {**GOOD_WORK, "name": "login/retry"},
+        "Retry the login",
+        # An outside command cannot take a NUL in an argument.
+        {**GOOD_WORK, "details": "Retry\0once"},
+        {**GOOD_WORK, "title": "Retry\0the login"},
+        {**GOOD_WORK, "evidence": ["src/\0login.py"]},
+    ]
+    again = {**GOOD_WORK, "title": "The same branch again"}
+    other = {**GOOD_WORK, "name": "login-backoff"}
+    answer = {
+        "work": [*broken, GOOD_WORK, again, other],
+        "later": ["", 3, "Wait\0", "Docs"],
+    }
+
+    found = plan_prompt.plan("claude", answer, TASK_TYPES)
+
+    assert [(one.name, one.title) for one in found.work] == [
+        ("login-retry", "Retry the login when the token expired"),
+        ("login-backoff", "Retry the login when the token expired"),
+    ]
+    assert found.later == ("Docs",)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ([], "claude: the plan is not what was expected"),
+        ({"later": []}, "claude: the plan is not what was expected"),
+        ({"work": [], "later": "Docs"}, "claude: the plan is not what was expected"),
+        (
+            {"work": [{**GOOD_WORK, "why": ""}], "later": []},
+            "claude: the plan holds no work that can be started",
+        ),
+    ],
+)
+def test_plan_without_work_to_start_is_a_reason(answer: object, reason: str) -> None:
+    with pytest.raises(CommandFailed) as failed:
+        plan_prompt.plan("claude", answer, TASK_TYPES)
+
+    assert str(failed.value) == reason
+
+
+def serve_plan(plan_file: Path, *messages: object) -> list[Any]:
+    """Run the plan server as an agent starts it, and return the JSON it answered."""
+    given = "".join(
+        (message if isinstance(message, str) else json.dumps(message)) + "\n"
+        for message in messages
+    )
+    done = subprocess.run(
+        [sys.executable, "-m", "tk_octo.work.plan_server", str(plan_file), *TASK_TYPES],
+        input=given,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    )
+    return [json.loads(line) for line in done.stdout.splitlines()]
+
+
+def call_submit(number: int, arguments: object) -> dict[str, object]:
+    return {
+        "jsonrpc": "2.0",
+        "id": number,
+        "method": "tools/call",
+        "params": {"name": "submit_plan", "arguments": arguments},
+    }
+
+
+def test_plan_server_lists_submit_plan_and_writes_the_plan_it_accepts(
+    tmp_path: Path,
+) -> None:
+    plan_file = tmp_path / "plan.json"
+    plan = {"work": [GOOD_WORK], "later": ["Remove the old login"]}
+
+    answers = serve_plan(
+        plan_file,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18"},
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        call_submit(3, plan),
+    )
+
+    initialized, listed, submitted = answers
+    assert initialized["result"]["protocolVersion"] == "2025-06-18"
+    assert initialized["result"]["serverInfo"]["name"] == "tk_octo"
+    [tool] = listed["result"]["tools"]
+    assert tool["name"] == "submit_plan"
+    assert tool["inputSchema"] == plan_prompt.schema(TASK_TYPES)
+    assert submitted["result"]["isError"] is False
+    text = submitted["result"]["content"][0]["text"]
+    assert "1 piece(s) of work to start, 1 to wait." in text
+    assert "exit this session" in text
+    assert json.loads(plan_file.read_text(encoding="utf-8")) == plan
+    assert not plan_file.with_name("plan.json.part").exists()
+
+
+def test_plan_server_refuses_a_plan_it_cannot_use_and_keeps_the_last_one(
+    tmp_path: Path,
+) -> None:
+    plan_file = tmp_path / "plan.json"
+    plan = {"work": [GOOD_WORK], "later": []}
+
+    answers = serve_plan(
+        plan_file,
+        call_submit(1, plan),
+        call_submit(2, {"work": [{**GOOD_WORK, "details": ""}], "later": []}),
+        call_submit(3, {"later": []}),
+    )
+
+    assert answers[0]["result"]["isError"] is False
+    for refused in answers[1:]:
+        assert refused["result"]["isError"] is True
+    assert answers[1]["result"]["content"][0]["text"] == (
+        "tk-octo cannot use this plan: the plan holds no work that can be started. "
+        "Fix it and call submit_plan again."
+    )
+    assert json.loads(plan_file.read_text(encoding="utf-8")) == plan
+
+
+def test_plan_server_tells_how_many_pieces_of_work_it_left_out(tmp_path: Path) -> None:
+    plan_file = tmp_path / "plan.json"
+
+    [answer] = serve_plan(
+        plan_file, call_submit(1, {"work": [GOOD_WORK, GOOD_WORK], "later": []})
+    )
+
+    assert "1 piece(s) of work were left out" in answer["result"]["content"][0]["text"]
+
+
+def test_plan_server_answers_what_it_does_not_serve_with_an_error(
+    tmp_path: Path,
+) -> None:
+    plan_file = tmp_path / "plan.json"
+
+    answers = serve_plan(
+        plan_file,
+        "{not json",
+        {"id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 2, "method": "resources/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "delete_files", "arguments": {}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "submit_plan", "arguments": []},
+        },
+        {"jsonrpc": "2.0", "id": 5, "method": "ping", "params": []},
+        {"jsonrpc": "2.0", "id": 6, "method": "ping"},
+    )
+
+    codes = [answer.get("error", {}).get("code") for answer in answers]
+    assert codes == [-32700, -32600, -32601, -32602, -32602, -32602, None]
+    assert answers[-1] == {"jsonrpc": "2.0", "id": 6, "result": {}}
+    assert not plan_file.exists()
+
+
+def claude_plans(sandbox: "Sandbox", *plans: object, exit: int = 0) -> None:
+    """Prepare the fake claude to submit ``plans`` on the terminal, then end."""
+    sandbox.install("claude")
+    sandbox.reply(
+        "claude",
+        attached=True,
+        submit=list(plans),
+        exit=exit,
+        keep_beside=["context.md"],
+    )
+
+
+def added_dirs(call: list[str]) -> list[str]:
+    """Return the folders a claude call adds to the ones it may read."""
+    return [call[index + 1] for index, one in enumerate(call) if one == "--add-dir"]
+
+
+def test_advisor_set_shapes_an_idea_only_with_its_planners(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_plans(sandbox, {"work": [GOOD_WORK], "later": []})
+    sandbox.install("codex", "grok")
+    claude = Claude(TASK_TYPES)
+    advisors = AdvisorSet(
+        {"claude": claude, "codex": Codex(TASK_TYPES)}, planners={"claude": claude}
+    )
+
+    assert advisors.cannot_plan("claude") is None
+    for kind in ("codex", "grok"):
+        assert advisors.cannot_plan(kind) == (
+            f"{kind} cannot shape an idea yet: choose claude."
+        )
+    found = advisors.plan("claude", project, SuggestionContext(), "retry logins")
+    assert [one.name for one in found.work] == ["login-retry"]
+    assert [call[0] for call in sandbox.calls()] == ["claude"]
+
+
+def test_advisor_set_says_when_its_planner_is_not_installed() -> None:
+    claude = Claude(TASK_TYPES)
+    advisors = AdvisorSet({"claude": claude}, planners={"claude": claude})
+
+    assert advisors.cannot_plan("claude") == (
+        "claude is not installed: shaping an idea needs the claude command."
+    )
+
+
+def test_claude_shapes_an_idea_on_the_terminal_reading_only(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    second = {**GOOD_WORK, "type": "feat", "name": "login-audit"}
+    claude_plans(sandbox, {"work": [GOOD_WORK, second], "later": ["Drop v1"]})
+
+    found = Claude(TASK_TYPES).plan(project, SuggestionContext(), "-retry logins")
+
+    assert [one.name for one in found.work] == ["login-retry", "login-audit"]
+    assert found.work[0].details == GOOD_WORK["details"]
+    assert found.later == ("Drop v1",)
+    [call] = sandbox.calls()
+    assert "-p" not in call
+    # The idea is the first message, after the options end.
+    assert call[-2:] == ["--", "-retry logins"]
+    assert call[call.index("--tools") + 1] == "Read,Grep,Glob"
+    assert json.loads(call[call.index("--settings") + 1]) == {"disableAllHooks": True}
+    assert "--strict-mcp-config" in call
+    assert call[call.index("--allowedTools") + 1] == "mcp__tk_octo__submit_plan"
+    # The conversation is kept, for the user to open again.
+    assert "--no-session-persistence" not in call
+    folder = Path(call[call.index("--mcp-config") + 1]).parent
+    # Only the folder of what it is told, as there is no other repository.
+    assert added_dirs(call) == [str(folder)]
+    assert sandbox.folders() == [project.base]
+    [[answer]] = sandbox.served()
+    assert answer["result"]["isError"] is False
+    # The settings of the server, and the plan beside them, are gone.
+    assert not Path(call[call.index("--mcp-config") + 1]).parent.exists()
+
+
+def test_claude_is_told_how_to_shape_and_hand_the_plan_without_the_owner(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo", "web")
+    claude_plans(sandbox, {"work": [GOOD_WORK], "later": []})
+    records = [
+        TaskRecord("tk-octo", "feat/a", "claude", "Add the export", OWNER, "started")
+    ]
+    commits = {project.base: ["abc1234 Add the login"]}
+    backlogs = {project.base: Backlog("docs/backlog.md", "# Backlog\n- Retry")}
+
+    Claude(TASK_TYPES).plan(
+        project, SuggestionContext(records, commits, backlogs), "retry logins"
+    )
+
+    [call] = sandbox.calls()
+    instructions = call[call.index("--append-system-prompt") + 1]
+    assert "submit_plan" in instructions
+    assert "at the same time" in instructions
+    assert "later" in instructions
+    folder = Path(call[call.index("--mcp-config") + 1]).parent
+    assert f"First read {folder / 'context.md'}" in instructions
+    # What it is told of the project is in that file, not in the command,
+    # which other accounts of the machine may see.
+    [told] = sandbox.kept()
+    for private in ("Add the export", "abc1234", "docs/backlog.md", OWNER):
+        assert private not in " ".join(call)
+    assert "- feat/a (started): Add the export" in told
+    assert "abc1234 Add the login" in told
+    assert f"- {project.base / 'docs/backlog.md'}" in told
+    assert "# Backlog" not in told
+    assert OWNER not in told
+    assert added_dirs(call) == [str(project.repo_bases[1]), str(folder)]
+
+
+def test_claude_that_ends_without_a_plan_cancels(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_plans(sandbox)
+
+    with pytest.raises(Cancelled):
+        Claude(TASK_TYPES).plan(project, SuggestionContext(), "retry logins")
+
+
+def test_claude_whose_only_plan_was_refused_cancels(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_plans(sandbox, {"work": [{**GOOD_WORK, "details": ""}], "later": []})
+
+    with pytest.raises(Cancelled):
+        Claude(TASK_TYPES).plan(project, SuggestionContext(), "retry logins")
+
+    [[answer]] = sandbox.served()
+    assert answer["result"]["isError"] is True
+
+
+def test_claude_that_fails_before_a_plan_is_a_reason(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_plans(sandbox, exit=1)
+
+    with pytest.raises(Failed) as failed:
+        Claude(TASK_TYPES).plan(project, SuggestionContext(), "retry logins")
+
+    assert str(failed.value) == (
+        "claude: it ended with exit status 1 before a plan was submitted"
+    )
+
+
+def test_claude_keeps_the_plan_it_submitted_before_it_failed(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    project = suggesting_project(tmp_path / "tk-octo")
+    claude_plans(sandbox, {"work": [GOOD_WORK], "later": []}, exit=1)
+
+    found = Claude(TASK_TYPES).plan(project, SuggestionContext(), "retry logins")
+
+    assert [one.name for one in found.work] == ["login-retry"]
+
+
+class StoppedOnce:
+    """A process whose first wait is stopped with Ctrl+C, and that then ends."""
+
+    def __init__(self, command: list[str], cwd: Path | None = None) -> None:
+        self.waits = 0
+
+    def wait(self) -> int:
+        self.waits += 1
+        if self.waits == 1:
+            raise KeyboardInterrupt
+        return 3
+
+
+def test_run_attached_keeps_waiting_through_ctrl_c_and_gives_the_exit_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[StoppedOnce] = []
+
+    def popen(command: list[str], cwd: Path | None = None) -> StoppedOnce:
+        started.append(StoppedOnce(command, cwd))
+        return started[-1]
+
+    monkeypatch.setattr(_process.subprocess, "Popen", popen)
+
+    status = run_attached(["claude", "--", "retry logins"])
+
+    assert status == 3
+    assert started[0].waits == 2
+
+
+def test_a_command_stopped_with_ctrl_c_says_it_was_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stopped(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(_process.subprocess, "run", stopped)
+
+    with pytest.raises(CommandFailed) as failed:
+        run(["git", "status"])
+
+    assert failed.value.interrupted is True
+    assert str(failed.value) == "git: interrupted"
+    assert CommandFailed("git: exit status 1").interrupted is False
+
+
+def test_run_attached_of_a_command_that_is_not_there_is_a_reason(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(CommandFailed) as failed:
+        run_attached([str(tmp_path / "no-such-agent")])
+
+    assert failed.value.code == "not_started"
+    assert str(failed.value).startswith(f"{tmp_path / 'no-such-agent'}: ")
+
+
 def test_e2e_start_task_does_not_let_grok_suggest_and_asks_again(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -2190,7 +2654,7 @@ def test_e2e_start_task_does_not_let_grok_suggest_and_asks_again(
     sandbox.install("grok")
 
     # Space octo, have an agent suggest, grok (refused), then no answer.
-    done = tk_octo(sandbox, "/start-task\n1\n2\n3\n")
+    done = tk_octo(sandbox, "/start-task\n1\n3\n3\n")
 
     assert_ended_cleanly(done)
     assert "grok cannot suggest tasks yet: choose claude or codex." in done.stdout
@@ -2260,6 +2724,9 @@ class World:
     commits: dict[Path, list[str]] = field(default_factory=dict)
     suggestions: list[Suggestion] = field(default_factory=list)
     cannot_suggest: dict[str, str] = field(default_factory=dict)
+    plan: Plan | None = None
+    cannot_plan: dict[str, str] = field(default_factory=dict)
+    shaped: list[tuple[str, str, SuggestionContext]] = field(default_factory=list)
     asked: list[tuple[str, str, list[TaskRecord], dict[Path, list[str]]]] = field(
         default_factory=list
     )
@@ -2274,10 +2741,19 @@ class World:
     in_git: set[str] = field(default_factory=set)
     screens: list[str] = field(default_factory=list)
     interrupting: set[str] = field(default_factory=set)
+    # Calls that fail with the error given, whatever their kind.
+    breaking: dict[tuple[str, ...], BaseException] = field(default_factory=dict)
+    # The n-th call of a kind, counted from 1, fails with the error given.
+    breaking_nth: dict[tuple[str, int], BaseException] = field(default_factory=dict)
 
     def did(self, *call: str) -> None:
         """Keep a call, and fail it when the test says that it fails."""
         self.calls.append(call)
+        if call in self.breaking:
+            raise self.breaking[call]
+        nth = sum(1 for one in self.calls if one[0] == call[0])
+        if (call[0], nth) in self.breaking_nth:
+            raise self.breaking_nth[call[0], nth]
         if call[0] in self.failing:
             raise Failed(f"{call[0]} failed")
         if call[0] in self.interrupting:
@@ -2498,6 +2974,21 @@ class FakeAdvisors:
             raise Cancelled
         return self.world.suggestions
 
+    def cannot_plan(self, kind: str) -> str | None:
+        return self.world.cannot_plan.get(kind)
+
+    def plan(
+        self, kind: str, project: Project, context: SuggestionContext, idea: str
+    ) -> Plan:
+        self.world.shaped.append((kind, idea, context))
+        if "plan" in self.world.failing:
+            raise Failed(
+                "claude: it ended with exit status 1 before a plan was submitted"
+            )
+        if self.world.plan is None:
+            raise Cancelled
+        return self.world.plan
+
 
 def test_flow_starts_the_agent_records_the_task_then_sends_the_summary() -> None:
     world = World()
@@ -2660,7 +3151,8 @@ def test_flow_asks_once_what_to_add_when_the_command_did_not_say(
 ) -> None:
     world = World(records=[FIX_B_TASK])
 
-    # Space, "Write it", the started branch, claude, the note, the confirmation.
+    # Space, "I know what to do", the started branch, claude, the note, the
+    # confirmation.
     console = world.flow("", "1", "1", "2", "1", answer, "")
 
     assert console.shown.count("Anything to add? (Enter skips) ") == 1
@@ -4024,7 +4516,7 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     )
 
     # Space octo, have an agent suggest, claude, the first suggestion, Start.
-    done = tk_octo(sandbox, "/start-task\n1\n2\n1\n1\n\n")
+    done = tk_octo(sandbox, "/start-task\n1\n3\n1\n1\n\n")
 
     assert_ended_cleanly(done)
     assert summary + "\nStart? [Y/n] " in done.stdout
@@ -4043,6 +4535,59 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     assert task["title"] == "Retry the login when the token expired"
 
 
+def test_e2e_start_task_starts_the_work_shaped_with_claude(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    workbranch_adds(sandbox, root, ("fix-login-retry", "fix/login-retry"), "main")
+    agent_starts(sandbox)
+    claude_plans(sandbox, {"work": [GOOD_WORK], "later": ["Drop the old login"]})
+    base = root / "_base" / "tk-octo"
+    backlog = base / "docs" / "backlog.md"
+    write(backlog, TWO_ITEMS)
+    untouched = git_status(base)
+    summary = "\n".join(
+        [
+            "Action: start_task",
+            "Object: Task tk-octo:fix/login-retry",
+            "Request: Retry the login when the token expired",
+            "Space: octo",
+            "Branch: fix/login-retry (new)",
+            "Agent: claude",
+            f"Folder: {root / 'fix-login-retry'}",
+            "Why: Users are logged out after an hour.",
+            "Evidence: src/login.py",
+            "Details: Retry once with a fresh token; leave the refresh flow alone.",
+            "Later, once the work started now is done:",
+            "- Drop the old login",
+        ]
+    )
+
+    # Space octo, shape an idea, claude, the idea, claude does it, Start.
+    done = tk_octo(sandbox, "/start-task\n1\n2\n1\nretry logins\n1\n\n")
+
+    assert_ended_cleanly(done)
+    assert "Start 1 task? [Y/n] " in done.stdout
+    [shaping] = [call for call in sandbox.calls() if call[0] == "claude"]
+    assert shaping[-2:] == ["--", "retry logins"]
+    assert shaping[shaping.index("--tools") + 1] == "Read,Grep,Glob"
+    asking = [call[0] for call in sandbox.calls()].index("claude")
+    assert sandbox.folders()[asking] == root / "_base" / "tk-octo"
+    assert [call for call in changes(sandbox) if call[0] != "claude"] == [
+        ["workbranch", "add", "fix-login-retry"],
+        tab_created(root, "fix-login-retry", "fix/login-retry"),
+        sent(summary),
+    ]
+    [task] = recorded(sandbox.database)
+    assert task["task_id"] == "tk-octo:fix/login-retry"
+    # The backlog was named to the agent, and tk-octo changed no file of the
+    # project: the later work is only in the summary.
+    [told] = sandbox.kept()
+    assert f"- {backlog}" in told
+    assert backlog.read_text("utf-8") == TWO_ITEMS
+    assert git_status(base) == untouched
+
+
 def test_e2e_claude_suggests_in_the_answer_language_saved(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
@@ -4051,7 +4596,7 @@ def test_e2e_claude_suggests_in_the_answer_language_saved(
     tk_octo(sandbox, "/settings\n1\n2\n")
 
     # Space octo, have an agent suggest, claude, then leave the suggestions.
-    done = tk_octo(sandbox, "/start-task\n1\n2\n1\n")
+    done = tk_octo(sandbox, "/start-task\n1\n3\n1\n")
 
     assert_ended_cleanly(done)
     [told] = [given for given in sandbox.inputs() if "Suggest what" in given]
@@ -4066,7 +4611,7 @@ def test_e2e_settings_that_cannot_be_used_are_told_and_english_is_asked(
     sandbox.config.parent.mkdir(parents=True, exist_ok=True)
     sandbox.config.write_text('answer_language = "ko"\nbroken\n')
 
-    done = tk_octo(sandbox, "/start-task\n1\n2\n1\n")
+    done = tk_octo(sandbox, "/start-task\n1\n3\n1\n")
 
     assert_ended_cleanly(done)
     problem = f"[-] The settings in {sandbox.config} cannot be used: "
@@ -4599,8 +5144,8 @@ EXPORT = Suggestion(
     "Export the tasks as CSV", "feat", "export", "Asked for twice.", ("README.md",)
 )
 SUGGESTED = Branch("fix/login-retry", ROOT / "fix-login-retry")
-# Space, the way "suggest", and the agent claude.
-SUGGEST = ("1", "2", "1")
+# Space, the way "Get suggestions", and the agent claude.
+SUGGEST = ("1", "3", "1")
 
 
 def suggesting_world(**changes: object) -> World:
@@ -4608,12 +5153,22 @@ def suggesting_world(**changes: object) -> World:
     return replace(world, **changes)
 
 
-def test_flow_asks_how_to_say_what_to_do_only_when_the_command_did_not() -> None:
+def test_flow_asks_how_to_start_only_when_the_command_did_not() -> None:
     told = World().flow("fix the login bug", "1", "1", "1", "")
     untold = World().flow("", "1", "1", "1", "1", "fix the login bug", "")
 
-    assert "What to do:" not in "\n".join(told.shown)
-    assert "What to do:\n  1) Write it\n  2) Ask an agent" in untold.shown
+    ways = "\n".join(
+        [
+            "How do you want to start?",
+            "  1) I know what to do  Write the work and start it.",
+            "  2) Shape an idea      Talk it through with an agent; "
+            "it may split into several tasks.",
+            "  3) Get suggestions    An agent reads the backlog and code "
+            "and suggests work.",
+        ]
+    )
+    assert "How do you want to start?" not in "\n".join(told.shown)
+    assert ways in untold.shown
 
 
 def test_flow_starts_the_suggested_work_on_its_new_branch() -> None:
@@ -4718,7 +5273,7 @@ def test_flow_refuses_an_agent_that_cannot_suggest_and_asks_again() -> None:
     reason = "grok cannot suggest tasks yet: choose claude or codex."
     world = suggesting_world(cannot_suggest={"grok": reason})
 
-    console = world.flow("", "1", "2", "3", "2", "1", "")
+    console = world.flow("", "1", "3", "3", "2", "1", "")
 
     assert reason in console.shown
     assert world.asked[0][0] == "codex"
@@ -4821,7 +5376,7 @@ def test_flow_says_it_is_asking_the_agent_before_it_waits() -> None:
     "answers",
     [
         pytest.param(["1"], id="at-the-way"),
-        pytest.param(["1", "2"], id="at-the-agent"),
+        pytest.param(["1", "3"], id="at-the-agent"),
         pytest.param([*SUGGEST], id="at-the-suggestion"),
         pytest.param([*SUGGEST, "1"], id="at-the-confirmation"),
         pytest.param([*SUGGEST, "1", "n"], id="refused"),
@@ -4911,3 +5466,328 @@ def test_complete_flow_marks_its_end_as_good() -> None:
     console = world.completing("1", "", marking=True)
 
     assert console.shown[-1] == "[+] Completed Task tk-octo:feat/a."
+
+
+RETRY = Suggestion(
+    "Retry the login when the token expired",
+    "fix",
+    "login-retry",
+    "Users are logged out after an hour.",
+    ("src/login.py",),
+    "Retry once with a fresh token; leave the refresh flow alone.",
+)
+AUDIT = Suggestion(
+    "Log each failed login",
+    "feat",
+    "login-audit",
+    "Support cannot see why logins fail.",
+    (),
+    "One line a failure, without the password.",
+)
+SHAPED = Plan((RETRY, AUDIT), ("Remove the old login once both are done",))
+RETRY_BRANCH = Branch("fix/login-retry", ROOT / "fix-login-retry")
+AUDIT_BRANCH = Branch("feat/login-audit", ROOT / "feat-login-audit")
+# Space, the way "Shape an idea", the agent claude, and the idea.
+SHAPE = ("1", "2", "1", "retry logins")
+
+
+def shaping_world(**changes: object) -> World:
+    return replace(World(plan=SHAPED), **changes)
+
+
+def shaped_summary(work: Suggestion, branch: Branch, agent: str) -> str:
+    return "\n".join(
+        [
+            "Action: start_task",
+            f"Object: Task tk-octo:{branch.name}",
+            f"Request: {work.title}",
+            "Space: octo",
+            f"Branch: {branch.name} (new)",
+            f"Agent: {agent}",
+            f"Folder: {branch.folder}",
+            f"Why: {work.why}",
+            f"Evidence: {', '.join(work.evidence) or '(none)'}",
+            f"Details: {work.details}",
+            "Later, once the work started now is done:",
+            "- Remove the old login once both are done",
+        ]
+    )
+
+
+def test_flow_shapes_an_idea_with_the_agent_and_tells_it_the_project() -> None:
+    commits = {PROJECT.base: ["abc1234 Add the login"]}
+    world = shaping_world(commits=commits, tasks={"feat/a": "started"})
+
+    world.flow("", *SHAPE, "1", "")
+
+    [(kind, idea, context)] = world.shaped
+    assert (kind, idea) == ("claude", "retry logins")
+    assert [record.branch for record in context.tasks] == ["feat/a"]
+    assert context.commits == commits
+
+
+def test_flow_refuses_an_agent_that_cannot_shape_an_idea_and_asks_again() -> None:
+    reason = "grok cannot shape an idea yet: choose claude."
+    world = shaping_world(cannot_plan={"grok": reason, "codex": reason})
+
+    console = world.flow("", "1", "2", "3", "1", "retry logins", "1", "")
+
+    assert reason in console.shown
+    assert [kind for kind, _, _ in world.shaped] == ["claude"]
+
+
+def test_flow_asks_for_the_idea_again_while_it_is_blank() -> None:
+    world = shaping_world()
+
+    console = world.flow("", "1", "2", "1", "", "   ", "retry logins", "1", "")
+
+    assert console.shown.count("What is the idea? ") == 3
+    assert world.shaped[0][1] == "retry logins"
+
+
+def test_flow_starts_each_piece_of_shaped_work_on_its_own_new_branch() -> None:
+    world = shaping_world()
+
+    console = world.flow("", *SHAPE, "2", "")
+
+    retry = shaped_summary(RETRY, RETRY_BRANCH, "codex")
+    audit = shaped_summary(AUDIT, AUDIT_BRANCH, "codex")
+    assert f"{retry}\n\n{audit}" in console.shown
+    assert "Agent to do the work:\n  1) claude\n  2) codex\n  3) grok" in console.shown
+    assert "Start 2 tasks? [Y/n] " in console.shown
+    assert world.calls == [
+        ("add", "tk-octo", RETRY_BRANCH.name, str(RETRY_BRANCH.folder)),
+        ("open_tab", "w1", str(RETRY_BRANCH.folder), RETRY_BRANCH.name, "codex"),
+        START_AGENT,
+        ("start", "tk-octo", RETRY_BRANCH.name, "codex", RETRY.title, OWNER),
+        ("prompt", "t7", retry),
+        ("add", "tk-octo", AUDIT_BRANCH.name, str(AUDIT_BRANCH.folder)),
+        ("open_tab", "w1", str(AUDIT_BRANCH.folder), AUDIT_BRANCH.name, "codex"),
+        START_AGENT,
+        ("start", "tk-octo", AUDIT_BRANCH.name, "codex", AUDIT.title, OWNER),
+        ("prompt", "t7", audit),
+    ]
+    assert (
+        console.shown[-1] == "Started Task tk-octo:feat/login-audit with codex in octo."
+    )
+
+
+def test_flow_shows_the_work_that_waits_apart_and_starts_none_of_it() -> None:
+    world = shaping_world()
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    waits = console.shown.index("Not started now, it waits for the work above:")
+    assert console.shown[waits + 1] == "- Remove the old login once both are done"
+    assert all(call[0] != "start" or "Remove" not in call[4] for call in world.calls)
+
+
+def test_flow_asks_to_start_one_task_when_the_idea_is_one_piece_of_work() -> None:
+    world = shaping_world(plan=Plan((RETRY,)))
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    assert "Start 1 task? [Y/n] " in console.shown
+    assert not any(line.startswith("Later") for line in lines(console))
+    assert "Not started now, it waits for the work above:" not in console.shown
+    assert [call[0] for call in world.calls].count("start") == 1
+
+
+def test_flow_names_no_two_pieces_of_work_the_same_branch() -> None:
+    other = replace(AUDIT, kind="fix")
+    world = shaping_world(plan=Plan((RETRY, other)), in_git={"fix/login-retry"})
+
+    console = world.flow("", *SHAPE, "1", "login-audit", "login-audit-2", "")
+
+    assert "fix/login-audit is for other work: choose another name." in console.shown
+    added = [call[2] for call in world.calls if call[0] == "add"]
+    assert added == ["fix/login-audit", "fix/login-audit-2"]
+
+
+def test_flow_asks_a_new_name_for_shaped_work_on_a_branch_that_has_a_task() -> None:
+    world = shaping_world(tasks={"fix/login-retry": "completed"})
+
+    console = world.flow("", *SHAPE, "1", "login-retry-2", "")
+
+    assert "fix/login-retry already has a task: choose another name." in console.shown
+    added = [call[2] for call in world.calls if call[0] == "add"]
+    assert added == ["fix/login-retry-2", AUDIT_BRANCH.name]
+
+
+def test_flow_says_why_when_the_agent_could_not_shape_the_idea() -> None:
+    world = shaping_world(failing={"plan"})
+
+    console = world.flow("", *SHAPE)
+
+    assert console.shown[-1] == (
+        "claude: it ended with exit status 1 before a plan was submitted"
+    )
+    assert world.calls == []
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param(["1", "2"], id="at-the-agent"),
+        pytest.param(["1", "2", "1"], id="at-the-idea"),
+        pytest.param([*SHAPE, "1"], id="at-the-confirmation"),
+        pytest.param([*SHAPE, "1", "n"], id="refused"),
+    ],
+)
+def test_flow_that_shapes_an_idea_and_is_cancelled_changes_nothing(
+    answers: list[str],
+) -> None:
+    world = shaping_world()
+
+    console = world.flow("", *answers)
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+def test_flow_cancels_when_the_user_settles_on_no_plan() -> None:
+    world = shaping_world(plan=None)
+
+    console = world.flow("", *SHAPE)
+
+    assert console.shown[-1] == "Cancelled."
+    assert not any(line.startswith("Agent to do the work") for line in lines(console))
+    assert world.calls == []
+
+
+def test_flow_tells_the_user_how_to_come_back_before_it_opens_the_agent() -> None:
+    world = shaping_world()
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    opening = (
+        "Opening claude to shape the idea with you. "
+        "Exit claude once it has handed the plan to tk-octo."
+    )
+    assert opening in console.shown
+
+
+FIX = Suggestion(
+    "Show why a login failed",
+    "fix",
+    "login-message",
+    "Users do not know what went wrong.",
+    (),
+    "Say whether the password or the account was wrong.",
+)
+FIX_BRANCH = Branch("fix/login-message", ROOT / "fix-login-message")
+THREE = Plan((RETRY, AUDIT, FIX))
+
+
+class Interrupted(Failed):
+    """A step that the user stopped with Ctrl+C, as an outside command reports it."""
+
+    interrupted = True
+
+
+def recording(work: Suggestion, branch: Branch) -> tuple[str, ...]:
+    return ("start", "tk-octo", branch.name, "claude", work.title, OWNER)
+
+
+def test_flow_starts_the_rest_when_one_piece_of_work_fails_and_says_how_each_went() -> (
+    None
+):
+    second = recording(AUDIT, AUDIT_BRANCH)
+    world = shaping_world(plan=THREE, breaking={second: Failed("the database is gone")})
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    started = [call[2] for call in world.calls if call[0] == "start"]
+    # The second was tried and not recorded: its agent was closed again.
+    assert started == [RETRY_BRANCH.name, AUDIT_BRANCH.name, FIX_BRANCH.name]
+    assert world.calls[world.calls.index(second) + 1] == CLOSE_TAB
+    assert [call[2] for call in world.calls if call[0] == "add"] == [
+        RETRY_BRANCH.name,
+        AUDIT_BRANCH.name,
+        FIX_BRANCH.name,
+    ]
+    results = console.shown[console.shown.index("Results:") + 1 :]
+    assert results == [
+        "Started Task tk-octo:fix/login-retry with claude in octo.",
+        "feat/login-audit: The task was not recorded: the database is gone",
+        "Started Task tk-octo:fix/login-message with claude in octo.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "stopping",
+    [
+        pytest.param(Interrupted("workbranch: interrupted"), id="in-a-command"),
+        pytest.param(KeyboardInterrupt(), id="while-the-agent-starts"),
+    ],
+)
+def test_flow_ctrl_c_starts_no_more_work_and_keeps_what_started(
+    stopping: BaseException,
+) -> None:
+    second = ("open_tab", "w1", str(AUDIT_BRANCH.folder), AUDIT_BRANCH.name, "claude")
+    world = shaping_world(plan=THREE, breaking={second: stopping})
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    assert [call[2] for call in world.calls if call[0] == "start"] == [
+        RETRY_BRANCH.name
+    ]
+    assert world.calls[-1] == second
+    results = console.shown[console.shown.index("Results:") + 1 :]
+    assert results[0] == "Started Task tk-octo:fix/login-retry with claude in octo."
+    assert results[1].startswith("feat/login-audit: ")
+    assert results[2] == "fix/login-message: not started: Ctrl+C stopped the rest."
+    assert len(results) == 3
+
+
+@pytest.mark.parametrize(
+    ("breaking", "recorded_branches"),
+    [
+        pytest.param(
+            {("start_agent", 2): Interrupted("hc: interrupted")},
+            [RETRY_BRANCH.name],
+            id="while-the-agent-starts",
+        ),
+        pytest.param(
+            {
+                ("start", 2): Failed("the database is gone"),
+                ("close_tab", 1): Interrupted("hc: interrupted"),
+            },
+            [RETRY_BRANCH.name, AUDIT_BRANCH.name],
+            id="while-a-failed-start-is-cleaned-up",
+        ),
+        pytest.param(
+            {("prompt", 2): Interrupted("hc: interrupted")},
+            [RETRY_BRANCH.name, AUDIT_BRANCH.name],
+            id="while-the-summary-is-sent",
+        ),
+    ],
+)
+def test_flow_ctrl_c_in_any_step_of_a_start_starts_no_more_work(
+    breaking: dict[tuple[str, int], BaseException], recorded_branches: list[str]
+) -> None:
+    world = shaping_world(plan=THREE, breaking_nth=breaking)
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    assert [call[2] for call in world.calls if call[0] == "start"] == recorded_branches
+    assert FIX_BRANCH.name not in [call[2] for call in world.calls if call[0] == "add"]
+    results = console.shown[console.shown.index("Results:") + 1 :]
+    assert results[-1] == "fix/login-message: not started: Ctrl+C stopped the rest."
+    assert len(results) == 3
+
+
+def test_flow_a_summary_that_could_not_be_sent_does_not_stop_the_rest() -> None:
+    world = shaping_world(plan=THREE, breaking_nth={("prompt", 2): Failed("hc: gone")})
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    assert [call[2] for call in world.calls if call[0] == "start"] == [
+        RETRY_BRANCH.name,
+        AUDIT_BRANCH.name,
+        FIX_BRANCH.name,
+    ]
+    assert any(
+        line.startswith("The summary was not sent to ") and line.endswith(": hc: gone")
+        for line in console.shown
+    )
