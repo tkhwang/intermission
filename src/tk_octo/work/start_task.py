@@ -279,14 +279,30 @@ def _choose_advisor(console: Console, tasks: Tasks, advisors: Advisors) -> str:
     ]
 
 
-def _describe(suggestion: Suggestion) -> str:
-    """Show a suggestion: what to do, then why, and the files that show it."""
-    return "\n".join(
-        [
-            f"[{suggestion.kind}] {suggestion.title}",
-            f"  Why: {suggestion.why}",
-            f"  Evidence: {', '.join(suggestion.evidence) or '(none)'}",
-        ]
+def _label(suggestion: Suggestion) -> str:
+    """What a suggestion does, as the list and the choice both name it."""
+    return f"[{suggestion.kind}] {suggestion.title}"
+
+
+def _describe(suggestions: Sequence[Suggestion]) -> str:
+    """Show the suggestions, each under the number the choice gives it.
+
+    Each one is its number and what to do, then why and the files that show
+    it, lined up under what to do. A blank line keeps each line from the next,
+    so a long one that wraps stays apart, and two keep one suggestion from the
+    next.
+    """
+    width = len(f"{len(suggestions)}.")
+    indent = " " * (2 + width + 1)
+    return "\n\n\n".join(
+        "\n\n".join(
+            [
+                f"  {f'{number}.':<{width}} {_label(suggestion)}",
+                f"{indent}Why:      {suggestion.why}",
+                f"{indent}Evidence: {', '.join(suggestion.evidence) or '(none)'}",
+            ]
+        )
+        for number, suggestion in enumerate(suggestions, 1)
     )
 
 
@@ -330,9 +346,9 @@ def _suggest(
             f"{agent} suggested only work on branches that have a task: "
             "write what to do instead."
         )
-    console.show("\n".join([f"Suggestions of {agent}:", *map(_describe, left)]))
-    labels = [f"[{one.kind}] {one.title}" for one in left]
-    return left[choose(console, "Start which?", labels)]
+    info(console, f"Suggestions of {agent}:")
+    console.show(_describe(left))
+    return left[choose(console, "Start which?", [_label(one) for one in left])]
 
 
 def _backlogs(
