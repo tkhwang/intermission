@@ -122,7 +122,9 @@ class Claude:
         the others. It has only built-in tools that read, no hooks of the user
         or the project, and no MCP server but tk-octo's, whose ``submit_plan``
         it may call without asking: that is how the plan reaches tk-octo. The
-        session is kept, so the user can open the conversation again. Once the
+        session is kept, so the user can open the conversation again. What it
+        is told of the project is in a file of tk-octo's own folder, which only
+        the user can read, not in its command. Once the
         user ends Claude, the last plan it submitted is read. Raises
         ``Cancelled`` when it submitted none, and ``Failed`` when Claude cannot
         start, ends with an error before submitting a plan, or the plan cannot
@@ -153,19 +155,21 @@ class Claude:
             ],
         }
         config = folder / "mcp.json"
+        told = folder / "context.md"
         try:
             config.write_text(
                 json.dumps({"mcpServers": {plan_prompt.SERVER: server}}),
                 encoding="utf-8",
             )
+            told.write_text(plan_prompt.context(project, context), encoding="utf-8")
         except OSError as error:
-            reason = f"claude: the MCP settings were not written: {error.strerror}"
+            reason = f"claude: the files of the plan were not written: {error.strerror}"
             raise Failed(reason) from error
         command = [
             "claude",
             "--append-system-prompt",
             plan_prompt.instructions(
-                project, context, self.task_types, self.answer_language
+                project, told, self.task_types, self.answer_language
             ),
             "--settings",
             NO_HOOKS,
@@ -178,7 +182,8 @@ class Claude:
             "--allowedTools",
             plan_prompt.CLAUDE_TOOL,
         ]
-        for base in project.bases[1:]:
+        # The other repositories, and the folder of the context file.
+        for base in [*project.bases[1:], folder]:
             command += ["--add-dir", str(base)]
         # The idea is the first message; "--" ends the options, whose lists
         # would take it in, and keeps an idea that starts with "-" a message.

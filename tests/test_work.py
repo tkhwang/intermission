@@ -32,6 +32,7 @@ from tk_octo.settings import Language
 from tk_octo.tui import Screen
 from tk_octo.work import (
     Cancelled,
+    _process,
     complete_task,
     plan_prompt,
     run_start_task,
@@ -2264,10 +2265,17 @@ def test_plan_leaves_out_work_that_is_not_whole_or_names_a_branch_twice() -> Non
         {**GOOD_WORK, "type": "magic"},
         {**GOOD_WORK, "name": "login/retry"},
         "Retry the login",
+        # An outside command cannot take a NUL in an argument.
+        {**GOOD_WORK, "details": "Retry\0once"},
+        {**GOOD_WORK, "title": "Retry\0the login"},
+        {**GOOD_WORK, "evidence": ["src/\0login.py"]},
     ]
     again = {**GOOD_WORK, "title": "The same branch again"}
     other = {**GOOD_WORK, "name": "login-backoff"}
-    answer = {"work": [*broken, GOOD_WORK, again, other], "later": ["", 3, "Docs"]}
+    answer = {
+        "work": [*broken, GOOD_WORK, again, other],
+        "later": ["", 3, "Wait\0", "Docs"],
+    }
 
     found = plan_prompt.plan("claude", answer, TASK_TYPES)
 
@@ -2424,7 +2432,18 @@ def test_plan_server_answers_what_it_does_not_serve_with_an_error(
 def claude_plans(sandbox: "Sandbox", *plans: object, exit: int = 0) -> None:
     """Prepare the fake claude to submit ``plans`` on the terminal, then end."""
     sandbox.install("claude")
-    sandbox.reply("claude", attached=True, submit=list(plans), exit=exit)
+    sandbox.reply(
+        "claude",
+        attached=True,
+        submit=list(plans),
+        exit=exit,
+        keep_beside=["context.md"],
+    )
+
+
+def added_dirs(call: list[str]) -> list[str]:
+    """Return the folders a claude call adds to the ones it may read."""
+    return [call[index + 1] for index, one in enumerate(call) if one == "--add-dir"]
 
 
 def test_advisor_set_shapes_an_idea_only_with_its_planners(
@@ -2479,7 +2498,9 @@ def test_claude_shapes_an_idea_on_the_terminal_reading_only(
     assert call[call.index("--allowedTools") + 1] == "mcp__tk_octo__submit_plan"
     # The conversation is kept, for the user to open again.
     assert "--no-session-persistence" not in call
-    assert "--add-dir" not in call
+    folder = Path(call[call.index("--mcp-config") + 1]).parent
+    # Only the folder of what it is told, as there is no other repository.
+    assert added_dirs(call) == [str(folder)]
     assert sandbox.folders() == [project.base]
     [[answer]] = sandbox.served()
     assert answer["result"]["isError"] is False
@@ -2503,16 +2524,23 @@ def test_claude_is_told_how_to_shape_and_hand_the_plan_without_the_owner(
     )
 
     [call] = sandbox.calls()
-    told = call[call.index("--append-system-prompt") + 1]
-    assert "submit_plan" in told
-    assert "at the same time" in told
-    assert "later" in told
+    instructions = call[call.index("--append-system-prompt") + 1]
+    assert "submit_plan" in instructions
+    assert "at the same time" in instructions
+    assert "later" in instructions
+    folder = Path(call[call.index("--mcp-config") + 1]).parent
+    assert f"First read {folder / 'context.md'}" in instructions
+    # What it is told of the project is in that file, not in the command,
+    # which other accounts of the machine may see.
+    [told] = sandbox.kept()
+    for private in ("Add the export", "abc1234", "docs/backlog.md", OWNER):
+        assert private not in " ".join(call)
     assert "- feat/a (started): Add the export" in told
     assert "abc1234 Add the login" in told
     assert f"- {project.base / 'docs/backlog.md'}" in told
     assert "# Backlog" not in told
     assert OWNER not in told
-    assert call[call.index("--add-dir") + 1] == str(project.repo_bases[1])
+    assert added_dirs(call) == [str(project.repo_bases[1]), str(folder)]
 
 
 def test_claude_that_ends_without_a_plan_cancels(
@@ -2563,29 +2591,49 @@ def test_claude_keeps_the_plan_it_submitted_before_it_failed(
     assert [one.name for one in found.work] == ["login-retry"]
 
 
-def test_run_attached_keeps_waiting_through_ctrl_c_and_gives_the_exit_status() -> None:
-    command = [sys.executable, "-c", "import time; time.sleep(1); raise SystemExit(3)"]
-    timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
-    timer.start()
-    try:
-        status = run_attached(command)
-    finally:
-        timer.cancel()
+class StoppedOnce:
+    """A process whose first wait is stopped with Ctrl+C, and that then ends."""
+
+    def __init__(self, command: list[str], cwd: Path | None = None) -> None:
+        self.waits = 0
+
+    def wait(self) -> int:
+        self.waits += 1
+        if self.waits == 1:
+            raise KeyboardInterrupt
+        return 3
+
+
+def test_run_attached_keeps_waiting_through_ctrl_c_and_gives_the_exit_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[StoppedOnce] = []
+
+    def popen(command: list[str], cwd: Path | None = None) -> StoppedOnce:
+        started.append(StoppedOnce(command, cwd))
+        return started[-1]
+
+    monkeypatch.setattr(_process.subprocess, "Popen", popen)
+
+    status = run_attached(["claude", "--", "retry logins"])
 
     assert status == 3
+    assert started[0].waits == 2
 
 
-def test_a_command_stopped_with_ctrl_c_says_it_was_interrupted() -> None:
-    command = [sys.executable, "-c", "import time; time.sleep(5)"]
-    timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
-    timer.start()
-    try:
-        with pytest.raises(CommandFailed) as stopped:
-            run(command, timeout=10)
-    finally:
-        timer.cancel()
+def test_a_command_stopped_with_ctrl_c_says_it_was_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stopped(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt
 
-    assert stopped.value.interrupted is True
+    monkeypatch.setattr(_process.subprocess, "run", stopped)
+
+    with pytest.raises(CommandFailed) as failed:
+        run(["git", "status"])
+
+    assert failed.value.interrupted is True
+    assert str(failed.value) == "git: interrupted"
     assert CommandFailed("git: exit status 1").interrupted is False
 
 
@@ -2695,12 +2743,17 @@ class World:
     interrupting: set[str] = field(default_factory=set)
     # Calls that fail with the error given, whatever their kind.
     breaking: dict[tuple[str, ...], BaseException] = field(default_factory=dict)
+    # The n-th call of a kind, counted from 1, fails with the error given.
+    breaking_nth: dict[tuple[str, int], BaseException] = field(default_factory=dict)
 
     def did(self, *call: str) -> None:
         """Keep a call, and fail it when the test says that it fails."""
         self.calls.append(call)
         if call in self.breaking:
             raise self.breaking[call]
+        nth = sum(1 for one in self.calls if one[0] == call[0])
+        if (call[0], nth) in self.breaking_nth:
+            raise self.breaking_nth[call[0], nth]
         if call[0] in self.failing:
             raise Failed(f"{call[0]} failed")
         if call[0] in self.interrupting:
@@ -4529,7 +4582,7 @@ def test_e2e_start_task_starts_the_work_shaped_with_claude(
     assert task["task_id"] == "tk-octo:fix/login-retry"
     # The backlog was named to the agent, and tk-octo changed no file of the
     # project: the later work is only in the summary.
-    told = shaping[shaping.index("--append-system-prompt") + 1]
+    [told] = sandbox.kept()
     assert f"- {backlog}" in told
     assert backlog.read_text("utf-8") == TWO_ITEMS
     assert git_status(base) == untouched
@@ -5551,26 +5604,14 @@ def test_flow_names_no_two_pieces_of_work_the_same_branch() -> None:
     assert added == ["fix/login-audit", "fix/login-audit-2"]
 
 
-def test_flow_leaves_out_shaped_work_on_a_branch_that_has_a_task() -> None:
+def test_flow_asks_a_new_name_for_shaped_work_on_a_branch_that_has_a_task() -> None:
     world = shaping_world(tasks={"fix/login-retry": "completed"})
 
-    world.flow("", *SHAPE, "1", "")
+    console = world.flow("", *SHAPE, "1", "login-retry-2", "")
 
-    assert [call[2] for call in world.calls if call[0] == "add"] == [AUDIT_BRANCH.name]
-
-
-def test_flow_says_why_when_all_shaped_work_is_on_branches_that_have_a_task() -> None:
-    world = shaping_world(
-        tasks={"fix/login-retry": "started", "feat/login-audit": "completed"}
-    )
-
-    console = world.flow("", *SHAPE)
-
-    assert console.shown[-1] == (
-        "claude planned only work on branches that have a task: "
-        "shape the idea again, or write what to do."
-    )
-    assert world.calls == []
+    assert "fix/login-retry already has a task: choose another name." in console.shown
+    added = [call[2] for call in world.calls if call[0] == "add"]
+    assert added == ["fix/login-retry-2", AUDIT_BRANCH.name]
 
 
 def test_flow_says_why_when_the_agent_could_not_shape_the_idea() -> None:
@@ -5697,3 +5738,56 @@ def test_flow_ctrl_c_starts_no_more_work_and_keeps_what_started(
     assert results[1].startswith("feat/login-audit: ")
     assert results[2] == "fix/login-message: not started: Ctrl+C stopped the rest."
     assert len(results) == 3
+
+
+@pytest.mark.parametrize(
+    ("breaking", "recorded_branches"),
+    [
+        pytest.param(
+            {("start_agent", 2): Interrupted("hc: interrupted")},
+            [RETRY_BRANCH.name],
+            id="while-the-agent-starts",
+        ),
+        pytest.param(
+            {
+                ("start", 2): Failed("the database is gone"),
+                ("close_tab", 1): Interrupted("hc: interrupted"),
+            },
+            [RETRY_BRANCH.name, AUDIT_BRANCH.name],
+            id="while-a-failed-start-is-cleaned-up",
+        ),
+        pytest.param(
+            {("prompt", 2): Interrupted("hc: interrupted")},
+            [RETRY_BRANCH.name, AUDIT_BRANCH.name],
+            id="while-the-summary-is-sent",
+        ),
+    ],
+)
+def test_flow_ctrl_c_in_any_step_of_a_start_starts_no_more_work(
+    breaking: dict[tuple[str, int], BaseException], recorded_branches: list[str]
+) -> None:
+    world = shaping_world(plan=THREE, breaking_nth=breaking)
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    assert [call[2] for call in world.calls if call[0] == "start"] == recorded_branches
+    assert FIX_BRANCH.name not in [call[2] for call in world.calls if call[0] == "add"]
+    results = console.shown[console.shown.index("Results:") + 1 :]
+    assert results[-1] == "fix/login-message: not started: Ctrl+C stopped the rest."
+    assert len(results) == 3
+
+
+def test_flow_a_summary_that_could_not_be_sent_does_not_stop_the_rest() -> None:
+    world = shaping_world(plan=THREE, breaking_nth={("prompt", 2): Failed("hc: gone")})
+
+    console = world.flow("", *SHAPE, "1", "")
+
+    assert [call[2] for call in world.calls if call[0] == "start"] == [
+        RETRY_BRANCH.name,
+        AUDIT_BRANCH.name,
+        FIX_BRANCH.name,
+    ]
+    assert any(
+        line.startswith("The summary was not sent to ") and line.endswith(": hc: gone")
+        for line in console.shown
+    )

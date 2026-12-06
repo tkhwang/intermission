@@ -432,9 +432,9 @@ def _shape(
     """Have the user shape an idea with ``agent`` in ``project``, and return the plan.
 
     The agent is told the tasks of the project, the recent commits and the
-    backlog of each repository. Work on a branch that already has a task is
-    left out. Raises ``Cancelled`` when the user leaves a question or settles
-    on no plan, and ``Failed`` when no work is left to start.
+    backlog of each repository. Raises ``Cancelled`` when the user leaves a
+    question or settles on no plan, and ``Failed`` when the agent cannot run
+    or its plan holds no work that can be started.
     """
     idea = _ask_idea(console)
     # A project that gets no new branch cannot start the plan: say so first.
@@ -445,17 +445,7 @@ def _shape(
         f"Opening {agent} to shape the idea with you. "
         f"Exit {agent} once it has handed the plan to tk-octo.",
     )
-    plan = advisors.plan(agent, project, context, idea)
-    tasked = {record.branch for record in records}
-    left = tuple(
-        one for one in plan.work if not _has_a_task(one, project, projects, tasked)
-    )
-    if not left:
-        raise Failed(
-            f"{agent} planned only work on branches that have a task: "
-            "shape the idea again, or write what to do."
-        )
-    return Plan(left, plan.later)
+    return advisors.plan(agent, project, context, idea)
 
 
 def _plan_starts(
@@ -471,7 +461,9 @@ def _plan_starts(
 ) -> list[Start]:
     """Ask for the agent that does the work of ``plan``, and name a branch for each.
 
-    Each piece of work gets a new branch named after it, and no two the same.
+    Each piece of work gets a new branch named after it, and no two the same:
+    a name whose branch already has a task, or is taken by an earlier piece
+    of work, is asked again.
     """
     kinds = tasks.agents()
     agent = kinds[choose(console, "Agent to do the work:", kinds)]
@@ -625,13 +617,16 @@ def _plan(
     return start if isinstance(start, Resume) else [start]
 
 
-def _close(spaces: Spaces, tab: Tab, reason: str) -> str:
-    """Close the tab of a start that failed, and return the reason to show."""
+def _close(spaces: Spaces, tab: Tab, reason: str) -> tuple[str, bool]:
+    """Close the tab of a start that failed, and return the reason to show.
+
+    The second value says whether the user stopped the closing with Ctrl+C.
+    """
     try:
         spaces.close_tab(tab.id)
     except Failed as failed:
-        return f"{reason} Its tab is still open: {failed}"
-    return reason
+        return f"{reason} Its tab is still open: {failed}", failed.interrupted
+    return reason, False
 
 
 def _still_started(start: Resume, tasks: Tasks) -> str | None:
@@ -655,20 +650,24 @@ def _still_started(start: Resume, tasks: Tasks) -> str | None:
 
 def _send_summary(
     start: Start | Resume, agent: Agent, console: Console, spaces: Spaces
-) -> None:
+) -> bool:
     """Send the summary to the agent as its first message.
 
     An agent that waits at a question of its own takes no message. Its screen
     is shown, and Enter is pressed for it only when the user says so. When the
     summary cannot be sent, it is shown in full for the user to pass on.
+    Return whether the user stopped it with Ctrl+C or the end of input, rather
+    than refusing to press Enter.
     """
+    stopped = False
     try:
         while agent.blocked:
             info(console, f"{agent.name} asks before it takes a message:")
             screen = spaces.read(agent)
             console.show(screen)
             if not confirm(console, "Press Enter for it?"):
-                raise Cancelled
+                reason = "it still waits at its question."
+                break
             # The question may have changed while the user read it, and Enter
             # must answer only the question the user saw.
             if spaces.read(agent) != screen:
@@ -676,15 +675,24 @@ def _send_summary(
                 continue
             spaces.press_enter(agent)
             agent = spaces.wait(agent)
-        spaces.prompt(agent, start.summary)
+        else:
+            spaces.prompt(agent, start.summary)
+            return False
     except Cancelled:
-        reason = "it still waits at its question."
+        reason, stopped = "it still waits at its question.", True
     except Failed as failed:
-        reason = str(failed)
-    else:
-        return
+        reason, stopped = str(failed), failed.interrupted
     bad(console, f"The summary was not sent to {agent.name}: {reason}")
     console.show(start.summary)
+    return stopped
+
+
+def _failed(text: str, cause: Failed) -> Failed:
+    """Return a failure that says ``text`` and keeps whether ``cause`` was stopped
+    with Ctrl+C."""
+    failed = Failed(text)
+    failed.interrupted = cause.interrupted
+    return failed
 
 
 def _start_and_record(
@@ -698,7 +706,7 @@ def _start_and_record(
     try:
         agent = spaces.start_agent(tab)
     except Failed as failed:
-        raise Failed(f"{start.agent} did not start: {failed}") from failed
+        raise _failed(f"{start.agent} did not start: {failed}", failed) from failed
     if isinstance(start, Resume):
         return agent
     try:
@@ -710,7 +718,7 @@ def _start_and_record(
             start.owner,
         )
     except Failed as failed:
-        raise Failed(f"The task was not recorded: {failed}") from failed
+        raise _failed(f"The task was not recorded: {failed}", failed) from failed
     return agent
 
 
@@ -739,9 +747,11 @@ def _launch(
     Ctrl+C while the agent starts closes its tab and is raised again.
     """
 
-    def failed_with(text: str, failed: Failed | None = None) -> _Outcome:
+    def failed_with(
+        text: str, failed: Failed | None = None, stopped: bool = False
+    ) -> _Outcome:
         bad(console, text)
-        stopped = failed is not None and failed.interrupted
+        stopped = stopped or (failed is not None and failed.interrupted)
         return _Outcome(f"{start.branch.name}: {text}", stopped=stopped)
 
     if isinstance(start, Resume):
@@ -767,17 +777,18 @@ def _launch(
     try:
         agent = _start_and_record(start, tab, spaces, tasks)
     except Failed as failed:
-        return failed_with(_close(spaces, tab, str(failed)), failed)
+        text, stopped = _close(spaces, tab, str(failed))
+        return failed_with(text, failed, stopped)
     except KeyboardInterrupt:
         # An agent stopped before it is ready, or before its task is recorded,
         # does not stay.
-        bad(console, _close(spaces, tab, f"{start.agent} was stopped."))
+        bad(console, _close(spaces, tab, f"{start.agent} was stopped.")[0])
         raise
-    _send_summary(start, agent, console, spaces)
+    stopped = _send_summary(start, agent, console, spaces)
     done = "Resumed" if isinstance(start, Resume) else "Started"
     line = f"{done} Task {start.key} with {start.agent} in {start.space.name}."
     good(console, line)
-    return _Outcome(line, started=True)
+    return _Outcome(line, started=True, stopped=stopped)
 
 
 def _launch_all(

@@ -76,7 +76,7 @@ class PlanServer:
         if left_out:
             lines.append(
                 f"{left_out} piece(s) of work were left out: they lacked a field, "
-                "had an unknown type or named a branch twice."
+                "had an unknown type, named a branch twice or held a NUL character."
             )
         lines.append("Tell the user to exit this session to go back to tk-octo.")
         return _text(" ".join(lines), error=False)

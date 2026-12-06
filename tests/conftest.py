@@ -90,6 +90,10 @@ for option in reply.get("keep", []):
     kept = Path(call[call.index(option) + 1]).read_text(encoding="utf-8")
     with (command.parent / "kept.jsonl").open("a", encoding="utf-8") as keeping:
         keeping.write(json.dumps(kept) + "\\n")
+for name in reply.get("keep_beside", []):
+    beside = Path(call[call.index("--mcp-config") + 1]).parent / name
+    with (command.parent / "kept.jsonl").open("a", encoding="utf-8") as keeping:
+        keeping.write(json.dumps(beside.read_text(encoding="utf-8")) + "\\n")
 for option, text in reply.get("write", {}).items():
     if option in call:
         Path(call[call.index(option) + 1]).write_text(text, encoding="utf-8")
@@ -183,6 +187,7 @@ class Sandbox:
         keep: list[str] | None = None,
         attached: bool = False,
         submit: list[object] | None = None,
+        keep_beside: list[str] | None = None,
     ) -> None:
         """Prepare what a fake command does when a call starts with ``start``.
 
@@ -193,6 +198,8 @@ class Sandbox:
         ``attached`` command works on the terminal and reads no input. Each
         plan in ``submit`` is handed to the MCP server of the call's
         ``--mcp-config``, one after another; ``served`` gives the answers.
+        ``keep_beside`` names files beside that ``--mcp-config`` file, kept
+        for ``kept`` while the command runs.
         """
         reply = {
             "start": list(start),
@@ -204,6 +211,7 @@ class Sandbox:
             "keep": keep or [],
             "attached": attached,
             "submit": submit or [],
+            "keep_beside": keep_beside or [],
         }
         with (self.commands / "replies.jsonl").open("a", encoding="utf-8") as replies:
             replies.write(json.dumps(reply) + "\n")

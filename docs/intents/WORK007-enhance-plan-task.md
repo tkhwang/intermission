@@ -86,11 +86,11 @@ _None._
 - 2026-12-06 · Go with follow-ups
 - R1: `How do you want to start?` 아래 `I know what to do` / `Shape an idea` / `Get suggestions` 세 길, 이름 열을 맞춘 설명.
 - R2: 대화할 agent 는 claude. grok, 설치되지 않은 claude, codex 는 이유 한 줄과 다시 묻기. codex 는 plan 의 조건 (읽기 전용 보장 확인) 을 채우지 못해 막았다 (codex 0.174.0 은 사용자 MCP·hook 을 끌 수 없음).
-- R3–R4: claude 를 같은 terminal 에 붙여 띄움 (`--tools Read,Grep,Glob`, hook 끔, `--strict-mcp-config` 로 tk-octo 의 `submit_plan` 서버만). Task·commit·backlog 경로를 알리고 owner email 은 넘기지 않음.
-- R5: `submit_plan` 의 결과를 서버와 tk-octo 가 두 번 검사. 시작할 일 1개 이상, 나중 일 0개 이상. Task 가 있는 branch 의 일은 뺌.
-- R6–R8, R10: 맡을 agent 를 한 번 고르고, 일마다 `Details:`·`Later…` 가 붙은 summary 를 보인 뒤 `Start N tasks?` 한 번. 일마다 새 branch (같은 결과 안에서도 겹치지 않음) 로 차례로 시작. octo 는 파일을 쓰지 않음.
-- R9: 실패한 일만 정리하고 계속. Ctrl+C (바깥 명령 중 포함) 는 남은 일을 시작하지 않음. 끝에 `Results:` 아래 일마다 한 줄.
-- R11: 결과 없이 끝냄, 묻는 자리의 Ctrl+C·입력 끝·거절은 `Cancelled.`. 임시 폴더는 언제나 지움.
+- R3–R4: claude 를 같은 terminal 에 붙여 띄움 (`--tools Read,Grep,Glob`, hook 끔, `--strict-mcp-config` 로 tk-octo 의 `submit_plan` 서버만). Task·commit·backlog 경로는 명령 인자가 아닌 사용자만 읽는 임시 파일로 알리고 owner email 은 넘기지 않음.
+- R5: `submit_plan` 의 결과를 서버와 tk-octo 가 두 번 검사. 시작할 일 1개 이상, 나중 일 0개 이상. NUL 이 든 글은 버림.
+- R6–R8, R10: 맡을 agent 를 한 번 고르고, 일마다 `Details:`·`Later…` 가 붙은 summary 를 보인 뒤 `Start N tasks?` 한 번. 일마다 새 branch (같은 결과 안에서도 겹치지 않음) 로 차례로 시작. branch 가 이미 Task 를 가지면 이름을 다시 묻는다 (R8, PR 리뷰에서 고침). octo 는 파일을 쓰지 않음.
+- R9: 실패한 일만 정리하고 계속. Ctrl+C (바깥 명령, agent 시작, tab 닫기, summary 보내기 중 포함) 는 남은 일을 시작하지 않음. 끝에 `Results:` 아래 일마다 한 줄.
+- R11: 결과 없이 끝냄, 묻는 자리의 Ctrl+C·입력 끝·거절은 `Cancelled.`. 대화 중 Ctrl+C 는 claude 가 받고 tk-octo 는 기다리며 (`run_attached`), claude 를 결과 없이 끝내면 `Cancelled.`. claude 가 exit 0 이 아니게 끝나면 그 상태를 이유로 보인다. 임시 폴더는 언제나 지움.
 - R12: 답변 언어가 English 가 아니면 대화와 summary 의 글을 그 언어로 쓰라고 지시.
 - R13: `docs/specs/work/start-task.md` "대화로 정하기" 절, README 두 개.
 - verification: run 2026-12-06 17:20 (re-run after Fixes) · stale: no · audit: self · tasks 19/19 done · R-ids 12/13 complete (R2 partial by plan decision) · tests 25 sound · Quality bar 15/15 met. ty·ruff·format·lock·pytest 564·build pass; Linux 는 base 와 같은 권한 테스트 4개만 실패. R4 는 실제 claude 2.1.336 headless 로 쓰기·명령 거절과 `git status` 그대로를 확인.

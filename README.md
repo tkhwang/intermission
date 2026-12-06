@@ -57,7 +57,7 @@ To shape an idea with an agent:
 
 1. Choose the agent to talk with: claude (the only one that can shape an idea for now).
 2. Type the idea, as rough as it is.
-3. Claude opens in the same terminal, reading the project without changing anything: no file, no command, no hook or MCP server of yours. Talk it through. Claude proposes whether it is one piece of work or several that can run at the same time, each on a branch of its own; work that has to wait for another part is kept as later work and not started. When you agree, Claude hands the plan to tk-octo; then exit Claude (`/exit`). The conversation is kept, so `claude --resume` opens it again.
+3. Claude opens in the same terminal and reads the project. It does not change files or run commands itself, and it does not use your hooks or MCP servers. Hooks that your organization manages still run and can change files. Talk it through. Claude proposes whether it is one piece of work or several that can run at the same time, each on a branch of its own; work that has to wait for another part is kept as later work and not started. When you agree, Claude hands the plan to tk-octo; then exit Claude (`/exit`). The conversation is kept, so `claude --resume` opens it again.
 4. Choose the agent that does the work: claude, codex or grok, the same for every piece.
 5. Read the summaries, one for each piece of work with `Why:`, `Evidence:` and `Details:` lines, and the later work, then confirm them all at once. Each agent gets its own summary, with the later work in it.
 

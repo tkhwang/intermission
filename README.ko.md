@@ -57,7 +57,7 @@ message 창이 열립니다. 한 줄에 message 하나를 입력합니다. Ctrl+
 
 1. 대화할 agent 를 고릅니다: claude (지금은 claude 만 대화로 정할 수 있습니다).
 2. 아이디어를 대략적인 그대로 입력합니다.
-3. 같은 terminal 에 claude 가 열립니다. claude 는 project 를 읽기만 하고 아무것도 바꾸지 않습니다: 파일, 명령, 사용자의 hook 이나 MCP 서버를 쓰지 않습니다. 대화로 다듬습니다. claude 는 하나의 일로 할지, 동시에 진행할 여러 일 (일마다 branch 하나) 로 나눌지 제안하고, 다른 일이 끝나야 할 수 있는 일은 나중 일로 남겨 시작하지 않습니다. 동의하면 claude 가 계획을 tk-octo 에 넘깁니다. 그다음 claude 를 끝냅니다 (`/exit`). 대화는 남으므로 `claude --resume` 으로 다시 열 수 있습니다.
+3. 같은 terminal 에 claude 가 열리고 project 를 읽습니다. claude 는 스스로 파일을 바꾸거나 명령을 실행하지 않고, 사용자의 hook 이나 MCP 서버를 쓰지 않습니다. 조직이 관리하는 hook 은 그대로 돌고 파일을 바꿀 수 있습니다. 대화로 다듬습니다. claude 는 하나의 일로 할지, 동시에 진행할 여러 일 (일마다 branch 하나) 로 나눌지 제안하고, 다른 일이 끝나야 할 수 있는 일은 나중 일로 남겨 시작하지 않습니다. 동의하면 claude 가 계획을 tk-octo 에 넘깁니다. 그다음 claude 를 끝냅니다 (`/exit`). 대화는 남으므로 `claude --resume` 으로 다시 열 수 있습니다.
 4. 일을 맡을 agent 를 고릅니다: claude, codex, grok 가운데 하나이고, 모든 일을 같은 agent 가 맡습니다.
 5. 일마다 `Why:`, `Evidence:`, `Details:` 줄이 붙은 summary 와 나중 일을 읽고 한 번에 확인합니다. agent 는 저마다 자기 summary 를 받고, 거기에는 나중 일도 들어 있습니다.
 
