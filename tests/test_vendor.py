@@ -1,6 +1,6 @@
 """Tests that the vendored nano-onto source still matches its upstream.
 
-``src/tk_octo/_vendor/vendor.toml`` records where the code came from, the git
+``src/intermission/_vendor/vendor.toml`` records where the code came from, the git
 blob id of every upstream file, and the files we changed on purpose. These tests
 recompute the blob ids from the files on disk, so they need neither git nor the
 network.
@@ -19,7 +19,7 @@ ROOT = Path(__file__).parents[1]
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
     "project"
 ]
-VENDOR = ROOT / "src" / "tk_octo" / "_vendor"
+VENDOR = ROOT / "src" / "intermission" / "_vendor"
 RECORD = tomllib.loads((VENDOR / "vendor.toml").read_text(encoding="utf-8"))[
     "nano_onto"
 ]

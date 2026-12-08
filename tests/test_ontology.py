@@ -1,4 +1,6 @@
-"""Tests for the tk-octo ontology and its actions, ``start_task`` and ``complete_task``.
+"""Tests for the intermission ontology and its actions.
+
+The actions are ``start_task`` and ``complete_task``.
 
 Every test runs the vendored nano-onto engine for real, on a SQLite database in
 a temporary folder. Nothing is mocked.
@@ -17,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tk_octo.ontology import (
+from intermission.ontology import (
     Actor,
     Engine,
     Ontology,
@@ -29,7 +31,7 @@ from tk_octo.ontology import (
 OWNER = Actor("tk", "owner")
 # What start_task needs to start the work on one branch of a project.
 START = {
-    "project": "tk-octo",
+    "project": "intermission",
     "branch": "feat/x",
     "agent": "claude",
     "title": "ontology 연결하기",
@@ -54,7 +56,7 @@ def no_engine_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def engine(tmp_path: Path) -> Iterator[Engine]:
     """Open the engine on a new database that goes away with the test."""
-    opened = open_engine(tmp_path / "octo.db")
+    opened = open_engine(tmp_path / "intermission.db")
     with closing(opened.store):
         yield opened
 
@@ -89,8 +91,8 @@ def without(name: str) -> dict[str, str]:
 def command_line(
     *args: str, schema: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run the engine's command-line module, on the tk-octo ontology by default."""
-    definition = resources.files("tk_octo.ontology") / "ontology.yaml"
+    """Run the engine's command-line module, on the intermission ontology by default."""
+    definition = resources.files("intermission.ontology") / "ontology.yaml"
     with resources.as_file(definition) as ours:
         return subprocess.run(
             [
@@ -114,7 +116,7 @@ def test_definition_has_its_role_object_and_actions() -> None:
     start_task = ontology.action_types["start_task"]
     complete_task = ontology.action_types["complete_task"]
 
-    assert ontology.name == "octo"
+    assert ontology.name == "intermission"
     assert "owner" in ontology.roles
     assert task.primary_key == "task_id"
     assert set(task.properties) == {
@@ -153,11 +155,11 @@ def test_owner_starts_a_task(engine: Engine, agent: str) -> None:
     result = engine.execute("start_task", START | {"agent": agent}, OWNER)
 
     assert result.status == "executed"
-    assert result.created["task"] == "tk-octo:feat/x"
+    assert result.created["task"] == "intermission:feat/x"
     assert engine.query("Task") == [
         {
-            "task_id": "tk-octo:feat/x",
-            "project": "tk-octo",
+            "task_id": "intermission:feat/x",
+            "project": "intermission",
             "branch": "feat/x",
             "agent": agent,
             "title": "ontology 연결하기",
@@ -178,7 +180,7 @@ def test_a_branch_of_a_project_is_started_only_once(engine: Engine) -> None:
     assert [
         (task["task_id"], task["agent"], task["title"], task["owner"])
         for task in engine.query("Task")
-    ] == [("tk-octo:feat/x", "claude", "ontology 연결하기", "tk")]
+    ] == [("intermission:feat/x", "claude", "ontology 연결하기", "tk")]
 
 
 def test_other_branches_and_projects_have_their_own_tasks(engine: Engine) -> None:
@@ -187,8 +189,8 @@ def test_other_branches_and_projects_have_their_own_tasks(engine: Engine) -> Non
     engine.execute("start_task", START | {"project": "other"}, Actor("lee", "owner"))
 
     assert {task["task_id"]: task["owner"] for task in engine.query("Task")} == {
-        "tk-octo:feat/x": "tk",
-        "tk-octo:feat/y": "tk",
+        "intermission:feat/x": "tk",
+        "intermission:feat/y": "tk",
         "other:feat/x": "lee",
     }
 
@@ -225,13 +227,13 @@ def test_task_that_lacks_something_is_invalid(
 def test_owner_completes_a_started_task(engine: Engine) -> None:
     engine.execute("start_task", START, OWNER)
 
-    result = engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    result = engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
 
     assert result.status == "executed"
     assert engine.query("Task") == [
         {
-            "task_id": "tk-octo:feat/x",
-            "project": "tk-octo",
+            "task_id": "intermission:feat/x",
+            "project": "intermission",
             "branch": "feat/x",
             "agent": "claude",
             "title": "ontology 연결하기",
@@ -245,7 +247,7 @@ def test_only_the_owner_completes_a_task(engine: Engine) -> None:
     engine.execute("start_task", START, OWNER)
 
     result = engine.execute(
-        "complete_task", {"task": "tk-octo:feat/x"}, Actor("lee", "owner")
+        "complete_task", {"task": "intermission:feat/x"}, Actor("lee", "owner")
     )
 
     assert result.status == "denied"
@@ -255,9 +257,9 @@ def test_only_the_owner_completes_a_task(engine: Engine) -> None:
 
 def test_a_completed_task_is_not_completed_again(engine: Engine) -> None:
     engine.execute("start_task", START, OWNER)
-    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
 
-    again = engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    again = engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
 
     assert again.status == "denied"
     assert again.messages == ["denied: The task is not started."]
@@ -265,7 +267,7 @@ def test_a_completed_task_is_not_completed_again(engine: Engine) -> None:
 
 
 def test_a_task_that_does_not_exist_is_not_completed(engine: Engine) -> None:
-    result = engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    result = engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
 
     assert result.status == "invalid"
     assert engine.query("Task") == []
@@ -273,12 +275,12 @@ def test_a_task_that_does_not_exist_is_not_completed(engine: Engine) -> None:
 
 def test_a_completed_branch_is_not_started_again(engine: Engine) -> None:
     engine.execute("start_task", START, OWNER)
-    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
 
     again = engine.execute("start_task", START, OWNER)
 
     assert again.status == "invalid"
-    assert again.messages == ["Task 'tk-octo:feat/x' already exists"]
+    assert again.messages == ["Task 'intermission:feat/x' already exists"]
     assert [task["status"] for task in engine.query("Task")] == ["completed"]
 
 
@@ -286,9 +288,11 @@ def test_every_execution_is_recorded(engine: Engine) -> None:
     engine.execute("start_task", START, OWNER)
     engine.execute("start_task", START | {"branch": "feat/y"}, Actor("bot", "agent"))
     engine.execute("start_task", START, OWNER)
-    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, Actor("lee", "owner"))
-    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
-    engine.execute("complete_task", {"task": "tk-octo:feat/x"}, OWNER)
+    engine.execute(
+        "complete_task", {"task": "intermission:feat/x"}, Actor("lee", "owner")
+    )
+    engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
+    engine.execute("complete_task", {"task": "intermission:feat/x"}, OWNER)
 
     records = [
         (row["actor"], row["role"], row["action"], row["outcome"])
@@ -305,7 +309,7 @@ def test_every_execution_is_recorded(engine: Engine) -> None:
 
 
 def test_database_is_created_and_can_be_reopened(tmp_path: Path) -> None:
-    database = tmp_path / "octo.db"
+    database = tmp_path / "intermission.db"
 
     first = open_engine(database)
     with closing(first.store):
@@ -323,20 +327,23 @@ def test_database_is_created_and_can_be_reopened(tmp_path: Path) -> None:
 def test_graph_setting_of_the_shell_adds_no_second_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The engine can keep a graph replica beside the database; tk-octo has none."""
+    """The engine can keep a graph replica beside the database.
+
+    intermission has none.
+    """
     monkeypatch.setenv("NANO_ONTO_GRAPH", str(tmp_path / "graph.lbdb"))
 
-    opened = open_engine(tmp_path / "octo.db")
+    opened = open_engine(tmp_path / "intermission.db")
     with closing(opened.store):
         result = opened.execute("start_task", START, OWNER)
 
     assert result.status == "executed"
-    assert [path.name for path in tmp_path.iterdir()] == ["octo.db"]
+    assert [path.name for path in tmp_path.iterdir()] == ["intermission.db"]
 
 
 def test_database_of_another_ontology_is_refused_and_closed(tmp_path: Path) -> None:
-    database = tmp_path / "octo.db"
-    definition = resources.files("tk_octo.ontology") / "ontology.yaml"
+    database = tmp_path / "intermission.db"
+    definition = resources.files("intermission.ontology") / "ontology.yaml"
     other = tmp_path / "other.yaml"
     other.write_text(
         definition.read_text(encoding="utf-8") + "\ndescription: Another ontology.\n",
@@ -361,12 +368,12 @@ def test_database_of_another_ontology_is_refused_and_closed(tmp_path: Path) -> N
 
 
 def test_start_task_runs_from_the_engines_command_line(tmp_path: Path) -> None:
-    database = ("--db", str(tmp_path / "octo.db"))
+    database = ("--db", str(tmp_path / "intermission.db"))
     as_owner = ("--actor", "tk", "--role", "owner")
 
     checked = command_line("validate")
     created = command_line("init", *database)
-    params = ("project=tk-octo", "branch=feat/x", "agent=grok", "title=직접 실행")
+    params = ("project=intermission", "branch=feat/x", "agent=grok", "title=직접 실행")
     started = command_line(
         "run",
         "start_task",
@@ -382,4 +389,4 @@ def test_start_task_runs_from_the_engines_command_line(tmp_path: Path) -> None:
     assert [
         (task["task_id"], task["agent"], task["title"], task["status"], task["owner"])
         for task in json.loads(listed.stdout)["objects"]
-    ] == [("tk-octo:feat/x", "grok", "직접 실행", "started", "tk")]
+    ] == [("intermission:feat/x", "grok", "직접 실행", "started", "tk")]

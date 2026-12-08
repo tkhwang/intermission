@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">막간이 있을 때와 없을 때의 features 와 futures</title>
+  <desc id="desc">Kent Beck 의 그래프를 따라 그린 개념도. 가로축은 만든 feature, 세로축은 futures. feature 만 이어 가면 futures 가 바닥까지 떨어진다 (desert). feature 마다 막간에 tidy 를 하면 futures 를 되찾으며 조금씩 늘어난다 (forest).</desc>
+  <rect width="1200" height="440" rx="24" fill="#F4EEE2"/>
+  <rect x="48" y="36" width="1104" height="368" rx="16" fill="#FCF8F0" stroke="#E3DACA" stroke-width="2"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif">
+    <polyline points="150,64 150,352 1110,352" fill="none" stroke="#97907F" stroke-width="2"/>
+    <text x="1110" y="384" text-anchor="end" font-size="19" fill="#7E7767">만든 feature →</text>
+    <text x="118" y="208" text-anchor="middle" font-size="19" fill="#7E7767" transform="rotate(-90 118 208)">futures (열린 선택지) →</text>
+
+    <polyline points="170,140 266,188 362,236 458,284 554,330 650,318 746,330 842,318 938,330 1034,318" fill="none" stroke="#C9BBA2" stroke-width="4" stroke-linejoin="round"/>
+    <g stroke-linecap="round" stroke-width="5">
+      <g stroke="#322F29">
+      <line x1="170" y1="140" x2="266" y2="180"/>
+      <line x1="266" y1="134" x2="362" y2="174"/>
+      <line x1="362" y1="128" x2="458" y2="168"/>
+      <line x1="458" y1="122" x2="554" y2="162"/>
+      <line x1="554" y1="116" x2="650" y2="156"/>
+      <line x1="650" y1="110" x2="746" y2="150"/>
+      <line x1="746" y1="104" x2="842" y2="144"/>
+      <line x1="842" y1="98" x2="938" y2="138"/>
+      <line x1="938" y1="92" x2="1034" y2="132"/>
+      </g>
+      <g stroke="#C1734B">
+      <line x1="266" y1="180" x2="266" y2="134"/>
+      <line x1="362" y1="174" x2="362" y2="128"/>
+      <line x1="458" y1="168" x2="458" y2="122"/>
+      <line x1="554" y1="162" x2="554" y2="116"/>
+      <line x1="650" y1="156" x2="650" y2="110"/>
+      <line x1="746" y1="150" x2="746" y2="104"/>
+      <line x1="842" y1="144" x2="842" y2="98"/>
+      <line x1="938" y1="138" x2="938" y2="92"/>
+      <line x1="1034" y1="132" x2="1034" y2="86"/>
+      </g>
+    </g>
+
+    <text x="1026" y="66" text-anchor="end" font-size="22" fill="#A2583B">forest · feature → 막간 (tidy) → feature</text>
+    <text x="1060" y="298" text-anchor="end" font-size="22" fill="#97907F">desert · feature → feature → feature</text>
+    <text x="170" y="384" font-size="17" fill="#97907F">개념도 · Kent Beck 의 features / futures 그래프를 따라 그렸습니다</text>
+  </g>
+</svg>

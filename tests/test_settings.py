@@ -1,34 +1,34 @@
-"""The settings of tk-octo: where they are kept, how they are read and saved."""
+"""The settings of intermission: where they are kept, how they are read and saved."""
 
 import os
 from pathlib import Path
 
 import pytest
 
-from tk_octo.settings import Language, Settings, config_path, load, save
+from intermission.settings import Language, Settings, config_path, load, save
 
-HEADER = "# tk-octo settings. /settings in tk-octo rewrites this file.\n"
+HEADER = "# intermission settings. /settings in intermission rewrites this file.\n"
 
 
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point TK_OCTO_CONFIG at a file in a folder that does not exist yet."""
+    """Point INTERMISSION_CONFIG at a file in a folder that does not exist yet."""
     path = tmp_path / "settings" / "config.toml"
-    monkeypatch.setenv("TK_OCTO_CONFIG", str(path))
+    monkeypatch.setenv("INTERMISSION_CONFIG", str(path))
     return path
 
 
 def test_config_is_in_the_home_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("TK_OCTO_CONFIG", raising=False)
+    monkeypatch.delenv("INTERMISSION_CONFIG", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
-    assert config_path() == tmp_path / ".config" / "tk-octo" / "config.toml"
+    assert config_path() == tmp_path / ".config" / "intermission" / "config.toml"
 
 
-def test_tk_octo_config_chooses_another_file(config: Path) -> None:
+def test_intermission_config_chooses_another_file(config: Path) -> None:
     assert config_path() == config
 
 
@@ -51,7 +51,7 @@ def test_save_writes_the_file_and_its_folder(config: Path) -> None:
     assert load() == (Settings(answer_language=Language.KOREAN), None)
 
 
-def test_save_keeps_only_the_settings_tk_octo_knows(config: Path) -> None:
+def test_save_keeps_only_the_settings_intermission_knows(config: Path) -> None:
     config.parent.mkdir()
     config.write_text('# mine\ncolour = "blue"\nanswer_language = "ko"\n')
 

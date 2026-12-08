@@ -27,10 +27,10 @@ import pytest
 from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from tk_octo.ontology import Actor, Engine, open_engine
-from tk_octo.settings import Language
-from tk_octo.tui import Screen
-from tk_octo.work import (
+from intermission.ontology import Actor, Engine, open_engine
+from intermission.settings import Language
+from intermission.tui import Screen
+from intermission.work import (
     Cancelled,
     _process,
     complete_task,
@@ -39,12 +39,12 @@ from tk_octo.work import (
     start_task,
     suggest_prompt,
 )
-from tk_octo.work._process import CommandFailed, run, run_attached
-from tk_octo.work.advisor_set import AdvisorSet
-from tk_octo.work.backlog_files import LIMIT, BacklogFiles
-from tk_octo.work.claude import Claude
-from tk_octo.work.codex import Codex
-from tk_octo.work.flow import (
+from intermission.work._process import CommandFailed, run, run_attached
+from intermission.work.advisor_set import AdvisorSet
+from intermission.work.backlog_files import LIMIT, BacklogFiles
+from intermission.work.claude import Claude
+from intermission.work.codex import Codex
+from intermission.work.flow import (
     Agent,
     Backlog,
     Branch,
@@ -61,10 +61,15 @@ from tk_octo.work.flow import (
     Tone,
     prefixed,
 )
-from tk_octo.work.git import Git
-from tk_octo.work.herdr import Herdr
-from tk_octo.work.tasks import TaskDatabase, database_path
-from tk_octo.work.workbranch import TASK_TYPES, Workbranch, new_branch, parent_branch
+from intermission.work.git import Git
+from intermission.work.herdr import Herdr
+from intermission.work.tasks import TaskDatabase, database_path
+from intermission.work.workbranch import (
+    TASK_TYPES,
+    Workbranch,
+    new_branch,
+    parent_branch,
+)
 
 if TYPE_CHECKING:
     from tests.conftest import Sandbox
@@ -122,8 +127,8 @@ def recorded(database: Path) -> list[dict[str, str]]:
 
 
 def make_database_of_another_ontology(database: Path) -> None:
-    """Create a database that follows a definition other than tk-octo's."""
-    definition = resources.files("tk_octo.ontology") / "ontology.yaml"
+    """Create a database that follows a definition other than intermission's."""
+    definition = resources.files("intermission.ontology") / "ontology.yaml"
     other = database.parent / "other.yaml"
     database.parent.mkdir(parents=True)
     other.write_text(
@@ -247,7 +252,7 @@ def settle_calls(terminal: str) -> list[list[str]]:
 def listed_project(
     root: Path,
     *tasks: tuple[str, str],
-    repos: tuple[str, ...] = ("tk-octo",),
+    repos: tuple[str, ...] = ("intermission",),
     bases: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Return a project as ``workbranch list --json`` describes it.
@@ -305,7 +310,7 @@ def test_herdr_is_unavailable_when_it_is_not_installed() -> None:
     reason = Herdr().unavailable()
 
     assert reason == (
-        "Herdr is not installed: tk-octo needs the herdr-app and hc commands "
+        "Herdr is not installed: intermission needs the herdr-app and hc commands "
         "of Herdr.app."
     )
 
@@ -333,7 +338,10 @@ def test_herdr_is_unavailable_outside_a_herdr_terminal(
 
     reason = Herdr().unavailable()
 
-    assert reason == "Not in a Herdr terminal: run tk-octo in a terminal of Herdr.app."
+    assert (
+        reason
+        == "Not in a Herdr terminal: run intermission in a terminal of Herdr.app."
+    )
 
 
 def test_herdr_is_available_in_a_herdr_terminal(
@@ -349,7 +357,7 @@ def test_workbranch_is_unavailable_when_it_is_not_installed() -> None:
     reason = Workbranch().unavailable()
 
     assert reason == (
-        "workbranch is not installed: tk-octo needs the workbranch command."
+        "workbranch is not installed: intermission needs the workbranch command."
     )
 
 
@@ -399,7 +407,7 @@ def test_tasks_can_be_started_with_the_agents_the_ontology_names() -> None:
     assert TaskDatabase().agents() == ["claude", "codex", "grok"]
 
 
-def test_tasks_database_is_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
+def test_tasks_database_is_where_intermission_db_says(sandbox: "Sandbox") -> None:
     assert database_path() == sandbox.database
 
 
@@ -408,22 +416,24 @@ def test_tasks_database_is_in_the_home_folder_by_default(
     sandbox: "Sandbox", monkeypatch: pytest.MonkeyPatch, setting: str | None
 ) -> None:
     """``XDG_CONFIG_HOME`` is set in the sandbox, and does not move the database."""
-    monkeypatch.delenv("TK_OCTO_DB")
+    monkeypatch.delenv("INTERMISSION_DB")
     if setting is not None:
-        monkeypatch.setenv("TK_OCTO_DB", setting)
+        monkeypatch.setenv("INTERMISSION_DB", setting)
 
-    assert database_path() == sandbox.home / ".config" / "tk-octo" / "octo.db"
+    assert (
+        database_path() == sandbox.home / ".config" / "intermission" / "intermission.db"
+    )
 
 
-def test_tasks_are_recorded_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
+def test_tasks_are_recorded_where_intermission_db_says(sandbox: "Sandbox") -> None:
     tasks = TaskDatabase()
 
-    tasks.start("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
 
     assert recorded(sandbox.database) == [
         {
-            "task_id": "tk-octo:feat/x",
-            "project": "tk-octo",
+            "task_id": "intermission:feat/x",
+            "project": "intermission",
             "branch": "feat/x",
             "agent": "codex",
             "title": "fix the login bug",
@@ -431,8 +441,8 @@ def test_tasks_are_recorded_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
             "owner": OWNER,
         }
     ]
-    assert tasks.records_of("tk-octo") == [
-        TaskRecord("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+    assert tasks.records_of("intermission") == [
+        TaskRecord("intermission", "feat/x", "codex", "fix the login bug", OWNER)
     ]
     assert tasks.records_of("other") == []
     assert stat.S_IMODE(sandbox.database.parent.stat().st_mode) == 0o700
@@ -442,27 +452,27 @@ def test_tasks_are_recorded_where_tk_octo_db_says(sandbox: "Sandbox") -> None:
 def test_tasks_are_recorded_in_a_private_folder_of_the_home_by_default(
     sandbox: "Sandbox", monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("TK_OCTO_DB")
-    folder = sandbox.home / ".config" / "tk-octo"
+    monkeypatch.delenv("INTERMISSION_DB")
+    folder = sandbox.home / ".config" / "intermission"
 
-    TaskDatabase().start("tk-octo", "feat/x", "claude", "fix the login bug", OWNER)
+    TaskDatabase().start("intermission", "feat/x", "claude", "fix the login bug", OWNER)
 
-    assert [task["task_id"] for task in recorded(folder / "octo.db")] == [
-        "tk-octo:feat/x"
+    assert [task["task_id"] for task in recorded(folder / "intermission.db")] == [
+        "intermission:feat/x"
     ]
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert sandbox.created() == [
         Path("home/.config"),
-        Path("home/.config/tk-octo"),
-        Path("home/.config/tk-octo/octo.db"),
+        Path("home/.config/intermission"),
+        Path("home/.config/intermission/intermission.db"),
     ]
 
 
 @pytest.mark.parametrize(
     "second",
     [
-        pytest.param(("tk-octo", "feat/x", "claude", "again"), id="started-twice"),
-        pytest.param(("tk-octo", "feat/y", "gemini", "new"), id="unknown-agent"),
+        pytest.param(("intermission", "feat/x", "claude", "again"), id="started-twice"),
+        pytest.param(("intermission", "feat/y", "gemini", "new"), id="unknown-agent"),
     ],
 )
 def test_tasks_pass_on_why_the_engine_refused(
@@ -470,7 +480,7 @@ def test_tasks_pass_on_why_the_engine_refused(
 ) -> None:
     """The reason is the engine's own message for the same two actions."""
     names = ("project", "branch", "agent", "title")
-    first = ("tk-octo", "feat/x", "claude", "fix the login bug")
+    first = ("intermission", "feat/x", "claude", "fix the login bug")
     engine = open_engine(tmp_path / "engine.db")
     with closing(engine.store):
         owner = Actor(OWNER, "owner")
@@ -487,7 +497,7 @@ def test_tasks_pass_on_why_the_engine_refused(
     assert refused.status == "invalid"
     assert str(failed.value) == "; ".join(refused.messages)
     assert [task["task_id"] for task in recorded(sandbox.database)] == [
-        "tk-octo:feat/x"
+        "intermission:feat/x"
     ]
 
 
@@ -502,16 +512,16 @@ def test_tasks_database_of_another_ontology_is_a_reason_and_is_closed(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         with pytest.raises(Failed) as looking:
-            tasks.records_of("tk-octo")
+            tasks.records_of("intermission")
         with pytest.raises(Failed) as recording:
-            tasks.start("tk-octo", "feat/x", "claude", "fix the login bug", OWNER)
+            tasks.start("intermission", "feat/x", "claude", "fix the login bug", OWNER)
         reasons = [str(looking.value), str(recording.value)]
         del looking, recording
         gc.collect()
 
     expected = (
-        f"The database {sandbox.database} was made by another version of tk-octo: "
-        "delete it or set TK_OCTO_DB to start a new one."
+        f"The database {sandbox.database} was made by another version of intermission: "
+        "delete it or set INTERMISSION_DB to start a new one."
     )
     assert reasons == [expected, expected]
     assert (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns) == (
@@ -528,8 +538,8 @@ def test_open_tasks_are_the_started_ones_in_the_order_of_their_keys(
     sandbox: "Sandbox",
 ) -> None:
     tasks = TaskDatabase()
-    tasks.start("tk-octo", "fix/b", "codex", "second", OWNER)
-    tasks.start("tk-octo", "feat/a", "claude", "first", OWNER)
+    tasks.start("intermission", "fix/b", "codex", "second", OWNER)
+    tasks.start("intermission", "feat/a", "claude", "first", OWNER)
     tasks.start("other", "feat/c", "grok", "done", "lee@example.com")
     engine = open_engine(sandbox.database)
     with closing(engine.store):
@@ -538,35 +548,35 @@ def test_open_tasks_are_the_started_ones_in_the_order_of_their_keys(
         )
 
     assert tasks.open_tasks() == [
-        TaskRecord("tk-octo", "feat/a", "claude", "first", OWNER),
-        TaskRecord("tk-octo", "fix/b", "codex", "second", OWNER),
+        TaskRecord("intermission", "feat/a", "claude", "first", OWNER),
+        TaskRecord("intermission", "fix/b", "codex", "second", OWNER),
     ]
-    assert tasks.open_tasks()[0].key == "tk-octo:feat/a"
+    assert tasks.open_tasks()[0].key == "intermission:feat/a"
 
 
 def test_records_of_a_project_are_its_tasks_with_their_status(
     sandbox: "Sandbox",
 ) -> None:
     tasks = TaskDatabase()
-    tasks.start("tk-octo", "fix/b", "codex", "second", OWNER)
-    tasks.start("tk-octo", "feat/a", "claude", "first", OWNER)
+    tasks.start("intermission", "fix/b", "codex", "second", OWNER)
+    tasks.start("intermission", "feat/a", "claude", "first", OWNER)
     tasks.start("other", "feat/c", "grok", "elsewhere", OWNER)
     engine = open_engine(sandbox.database)
     with closing(engine.store):
         engine.execute(
-            "complete_task", {"task": "tk-octo:feat/a"}, Actor(OWNER, "owner")
+            "complete_task", {"task": "intermission:feat/a"}, Actor(OWNER, "owner")
         )
 
-    assert tasks.records_of("tk-octo") == [
-        TaskRecord("tk-octo", "feat/a", "claude", "first", OWNER, "completed"),
-        TaskRecord("tk-octo", "fix/b", "codex", "second", OWNER, "started"),
+    assert tasks.records_of("intermission") == [
+        TaskRecord("intermission", "feat/a", "claude", "first", OWNER, "completed"),
+        TaskRecord("intermission", "fix/b", "codex", "second", OWNER, "started"),
     ]
 
 
 def test_records_of_a_database_that_does_not_exist_yet_are_none(
     sandbox: "Sandbox",
 ) -> None:
-    assert TaskDatabase().records_of("tk-octo") == []
+    assert TaskDatabase().records_of("intermission") == []
     assert sandbox.created() == []
 
 
@@ -579,14 +589,14 @@ def test_open_tasks_of_a_database_that_does_not_exist_yet_are_none(
 
 def test_tasks_complete_the_task_of_its_owner(sandbox: "Sandbox") -> None:
     tasks = TaskDatabase()
-    tasks.start("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
 
     tasks.complete(tasks.open_tasks()[0], OWNER)
 
     assert recorded(sandbox.database) == [
         {
-            "task_id": "tk-octo:feat/x",
-            "project": "tk-octo",
+            "task_id": "intermission:feat/x",
+            "project": "intermission",
             "branch": "feat/x",
             "agent": "codex",
             "title": "fix the login bug",
@@ -612,7 +622,7 @@ def test_tasks_pass_on_why_the_engine_did_not_complete(
     sandbox: "Sandbox", actor: str, reason: str
 ) -> None:
     tasks = TaskDatabase()
-    tasks.start("tk-octo", "feat/x", "codex", "fix the login bug", OWNER)
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
     task = tasks.open_tasks()[0]
     if actor == OWNER:
         tasks.complete(task, OWNER)
@@ -628,10 +638,10 @@ def test_tasks_pass_on_why_the_engine_did_not_complete(
 def test_tasks_complete_nothing_without_a_database(sandbox: "Sandbox") -> None:
     with pytest.raises(Failed) as failed:
         TaskDatabase().complete(
-            TaskRecord("tk-octo", "feat/x", "claude", "x", OWNER), OWNER
+            TaskRecord("intermission", "feat/x", "claude", "x", OWNER), OWNER
         )
 
-    assert str(failed.value) == "Task 'tk-octo:feat/x' not found"
+    assert str(failed.value) == "Task 'intermission:feat/x' not found"
     assert sandbox.created() == []
 
 
@@ -644,11 +654,13 @@ def test_tasks_database_of_another_ontology_is_a_reason_for_completing(
     with pytest.raises(Failed) as listing:
         tasks.open_tasks()
     with pytest.raises(Failed) as completing:
-        tasks.complete(TaskRecord("tk-octo", "feat/x", "claude", "x", OWNER), OWNER)
+        tasks.complete(
+            TaskRecord("intermission", "feat/x", "claude", "x", OWNER), OWNER
+        )
 
     assert str(listing.value).endswith(
-        "was made by another version of tk-octo: "
-        "delete it or set TK_OCTO_DB to start a new one."
+        "was made by another version of intermission: "
+        "delete it or set INTERMISSION_DB to start a new one."
     )
     assert str(completing.value) == str(listing.value)
 
@@ -660,7 +672,7 @@ def test_tasks_database_that_is_not_a_database_is_a_reason(
     sandbox.database.write_bytes(b"not a database" * 100)
 
     with pytest.raises(Failed) as failed:
-        TaskDatabase().records_of("tk-octo")
+        TaskDatabase().records_of("intermission")
 
     assert str(sandbox.database) in str(failed.value)
     assert "\n" not in str(failed.value)
@@ -671,12 +683,12 @@ def test_tasks_database_that_cannot_be_created_is_a_reason(
 ) -> None:
     blocked = sandbox.root / "a-file"
     blocked.write_text("not a folder", encoding="utf-8")
-    monkeypatch.setenv("TK_OCTO_DB", str(blocked / "octo.db"))
+    monkeypatch.setenv("INTERMISSION_DB", str(blocked / "intermission.db"))
 
     with pytest.raises(Failed) as failed:
-        TaskDatabase().start("tk-octo", "feat/x", "claude", "fix it", OWNER)
+        TaskDatabase().start("intermission", "feat/x", "claude", "fix it", OWNER)
 
-    assert str(blocked / "octo.db") in str(failed.value)
+    assert str(blocked / "intermission.db") in str(failed.value)
     assert "\n" not in str(failed.value)
 
 
@@ -906,7 +918,7 @@ def test_herdr_agent_that_does_not_settle_in_time_is_a_failure(
     assert [call[1] for call in sandbox.calls()] == ["wait"]
 
 
-def test_herdr_waits_again_after_a_message_to_tk_octo(sandbox: "Sandbox") -> None:
+def test_herdr_waits_again_after_a_message_to_intermission(sandbox: "Sandbox") -> None:
     sandbox.install("hc")
     message = {"ended": False, "reason": "message", "terminal": "t7"}
     sandbox.reply("hc", "wait", "t7", stdout=json.dumps(message))
@@ -1045,7 +1057,7 @@ def test_herdr_call_that_ctrl_c_interrupts_is_a_reason(sandbox: "Sandbox") -> No
 def test_workbranch_lists_projects_with_the_branches_of_their_task_folders(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    root = tmp_path / "tk-octo"
+    root = tmp_path / "intermission"
     sandbox.install("workbranch")
     workbranch_lists(
         sandbox, listed_project(root, ("feat-a", "feat/a"), ("fix-b", "fix/b"))
@@ -1055,16 +1067,16 @@ def test_workbranch_lists_projects_with_the_branches_of_their_task_folders(
 
     assert projects == [
         Project(
-            name="tk-octo",
+            name="intermission",
             root=root,
-            base=root / "_base" / "tk-octo",
+            base=root / "_base" / "intermission",
             branches=(
                 Branch("feat/a", root / "feat-a"),
                 Branch("fix/b", root / "fix-b"),
             ),
             base_branches=("main",),
             branch_prefix="feature",
-            repo_bases=(root / "_base" / "tk-octo",),
+            repo_bases=(root / "_base" / "intermission",),
         )
     ]
     assert sandbox.calls() == [["workbranch", "list", "--global", "--json"]]
@@ -1095,14 +1107,14 @@ def test_workbranch_takes_the_branch_of_the_first_repo_of_a_task(
 def test_workbranch_reads_where_the_base_worktrees_of_a_project_are(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    root = tmp_path / "tk-octo"
+    root = tmp_path / "intermission"
     root.mkdir()
     (root / ".workbranch.config").write_text(
         "# workbranch config\n"
-        "PROJECT_NAME tk-octo\n"
+        "PROJECT_NAME intermission\n"
         "  MAIN_WORKTREES_DIR   _main  \n"
         "BRANCH_PREFIX feature\n"
-        "REPO tk-octo https://example.com/tk-octo.git main\n",
+        "REPO intermission https://example.com/intermission.git main\n",
         encoding="utf-8",
     )
     sandbox.install("workbranch")
@@ -1110,7 +1122,7 @@ def test_workbranch_reads_where_the_base_worktrees_of_a_project_are(
 
     [project] = Workbranch().projects()
 
-    assert project.base == root / "_main" / "tk-octo"
+    assert project.base == root / "_main" / "intermission"
 
 
 @pytest.mark.parametrize(
@@ -1188,15 +1200,15 @@ def test_workbranch_finds_a_project_by_its_name(
     sandbox.install("workbranch")
     workbranch_lists(
         sandbox,
-        listed_project(tmp_path / "tk-octo", ("feat-a", "feat/a")),
+        listed_project(tmp_path / "intermission", ("feat-a", "feat/a")),
         listed_project(tmp_path / "notes"),
     )
 
-    found = Workbranch().project_named("tk-octo")
+    found = Workbranch().project_named("intermission")
 
     assert found is not None
-    assert (found.name, found.root) == ("tk-octo", tmp_path / "tk-octo")
-    assert found.branches == (Branch("feat/a", tmp_path / "tk-octo" / "feat-a"),)
+    assert (found.name, found.root) == ("intermission", tmp_path / "intermission")
+    assert found.branches == (Branch("feat/a", tmp_path / "intermission" / "feat-a"),)
 
 
 def test_workbranch_has_no_project_by_a_name_it_does_not_list(
@@ -1205,21 +1217,21 @@ def test_workbranch_has_no_project_by_a_name_it_does_not_list(
     sandbox.install("workbranch")
     workbranch_lists(sandbox, listed_project(tmp_path / "notes"))
 
-    assert Workbranch().project_named("tk-octo") is None
+    assert Workbranch().project_named("intermission") is None
 
 
 def project_with_a_repo(root: Path) -> Project:
     """Create the base worktree of a project as a real git repository."""
-    base = root / "_base" / "tk-octo"
+    base = root / "_base" / "intermission"
     git("init", "--quiet", base)
-    return Project("tk-octo", root, base, ())
+    return Project("intermission", root, base, ())
 
 
 def test_git_reads_the_email_that_the_project_commits_with(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_repo(tmp_path / "tk-octo")
+    project = project_with_a_repo(tmp_path / "intermission")
     git("-C", project.base, "config", "user.email", OWNER)
 
     assert Git().email(project) == OWNER
@@ -1227,7 +1239,7 @@ def test_git_reads_the_email_that_the_project_commits_with(
 
 def test_git_has_no_email_when_none_is_set(sandbox: "Sandbox", tmp_path: Path) -> None:
     sandbox.link("git")
-    project = project_with_a_repo(tmp_path / "tk-octo")
+    project = project_with_a_repo(tmp_path / "intermission")
 
     assert Git().email(project) is None
 
@@ -1236,8 +1248,8 @@ def test_git_email_of_a_base_worktree_that_is_gone_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     sandbox.link("git")
-    root = tmp_path / "tk-octo"
-    project = Project("tk-octo", root, root / "_base" / "tk-octo", ())
+    root = tmp_path / "intermission"
+    project = Project("intermission", root, root / "_base" / "intermission", ())
 
     with pytest.raises(Failed) as failed:
         Git().email(project)
@@ -1260,7 +1272,7 @@ def test_git_recent_commits_are_the_newest_subjects_first(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_commit(tmp_path / "tk-octo")
+    project = project_with_a_commit(tmp_path / "intermission")
     for subject in ("second", "third", "fourth"):
         git("-C", project.base, "commit", "--quiet", "--allow-empty", "-m", subject)
 
@@ -1278,7 +1290,7 @@ def test_git_recent_commits_of_a_repository_without_commits_are_none(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_repo(tmp_path / "tk-octo")
+    project = project_with_a_repo(tmp_path / "intermission")
 
     assert Git().recent_commits(project.base, 20) == []
 
@@ -1304,7 +1316,7 @@ TWO_ITEMS = (
 
 def backlog_repo(tmp_path: Path, config: str | None = None) -> Path:
     """Return the base of a repository, with ``config`` as its tk-workflow config."""
-    base = tmp_path / "tk-octo"
+    base = tmp_path / "intermission"
     base.mkdir()
     if config is not None:
         (base / "docs" / "agents").mkdir(parents=True)
@@ -1383,7 +1395,7 @@ def test_backlog_outside_the_repository_is_a_reason(tmp_path: Path, named: str) 
     assert str(failed.value).endswith(
         "cannot be used as a backlog: it is outside the repository."
     )
-    assert str(failed.value).startswith("tk-octo/")
+    assert str(failed.value).startswith("intermission/")
 
 
 def test_backlog_linked_outside_the_repository_is_a_reason(tmp_path: Path) -> None:
@@ -1396,7 +1408,7 @@ def test_backlog_linked_outside_the_repository_is_a_reason(tmp_path: Path) -> No
         BacklogFiles().backlog_of(base)
 
     assert str(failed.value) == (
-        "tk-octo/docs/backlog.md cannot be used as a backlog: "
+        "intermission/docs/backlog.md cannot be used as a backlog: "
         "it is outside the repository."
     )
 
@@ -1409,7 +1421,7 @@ def test_backlog_that_is_a_folder_is_a_reason(tmp_path: Path) -> None:
         BacklogFiles().backlog_of(base)
 
     assert str(failed.value) == (
-        "tk-octo/docs/backlog.md cannot be used as a backlog: it is a folder."
+        "intermission/docs/backlog.md cannot be used as a backlog: it is a folder."
     )
 
 
@@ -1421,7 +1433,8 @@ def test_backlog_that_is_not_utf8_is_a_reason(tmp_path: Path) -> None:
         BacklogFiles().backlog_of(base)
 
     assert str(failed.value) == (
-        "tk-octo/docs/backlog.md cannot be used as a backlog: it is not UTF-8 text."
+        "intermission/docs/backlog.md cannot be used as a backlog: "
+        "it is not UTF-8 text."
     )
 
 
@@ -1443,7 +1456,8 @@ def test_backlog_with_a_nul_character_is_a_reason(tmp_path: Path) -> None:
         BacklogFiles().backlog_of(base)
 
     assert str(failed.value) == (
-        "tk-octo/docs/backlog.md cannot be used as a backlog: it holds a NUL character."
+        "intermission/docs/backlog.md cannot be used as a backlog: "
+        "it holds a NUL character."
     )
 
 
@@ -1458,7 +1472,7 @@ def test_backlog_that_cannot_be_read_is_a_reason(tmp_path: Path) -> None:
         (base / "docs" / "backlog.md").chmod(0o600)
 
     assert str(failed.value) == (
-        "tk-octo/docs/backlog.md cannot be used as a backlog: Permission denied."
+        "intermission/docs/backlog.md cannot be used as a backlog: Permission denied."
     )
 
 
@@ -1475,7 +1489,7 @@ def test_backlog_whose_config_folder_cannot_be_entered_is_a_reason(
         (base / "docs").chmod(0o700)
 
     assert str(failed.value) == (
-        "tk-octo/docs/agents/tk-workflow.md cannot be read to find the backlog: "
+        "intermission/docs/agents/tk-workflow.md cannot be read to find the backlog: "
         "Permission denied."
     )
 
@@ -1491,7 +1505,7 @@ def test_backlog_whose_folder_cannot_be_entered_is_a_reason(tmp_path: Path) -> N
         (base / "plans").chmod(0o700)
 
     assert str(failed.value) == (
-        "tk-octo/plans/later.md cannot be used as a backlog: Permission denied."
+        "intermission/plans/later.md cannot be used as a backlog: Permission denied."
     )
 
 
@@ -1540,22 +1554,22 @@ def test_backlog_of_this_repository_is_where_its_config_names_it() -> None:
     assert backlog.text.startswith("# Backlog\n")
 
 
-PROMPT_WEB = Path("/w/tk-octo/_base/web")
-PROMPT_API = Path("/w/tk-octo/_base/api")
+PROMPT_WEB = Path("/w/intermission/_base/web")
+PROMPT_API = Path("/w/intermission/_base/api")
 PROMPT_PROJECT = Project(
-    "tk-octo",
-    Path("/w/tk-octo"),
+    "intermission",
+    Path("/w/intermission"),
     PROMPT_WEB,
     (),
     repo_bases=(PROMPT_WEB, PROMPT_API),
 )
 PROMPT_TASKS = [
-    TaskRecord("tk-octo", "feat/a", "claude", "Add the export", OWNER, "completed")
+    TaskRecord("intermission", "feat/a", "claude", "Add the export", OWNER, "completed")
 ]
 PROMPT_COMMITS = {PROMPT_WEB: ["abc1234 init"]}
 # The prompt as it was before backlogs: a project without one is asked the same.
 PROMPT_WITHOUT_BACKLOGS = (
-    "Suggest what to work on next in the project tk-octo.\n"
+    "Suggest what to work on next in the project intermission.\n"
     "\n"
     "Read its documents (README, AGENTS.md, CLAUDE.md, docs/) and its code.\n"
     "Do not change any file: only read.\n"
@@ -1573,9 +1587,9 @@ PROMPT_WITHOUT_BACKLOGS = (
     "- evidence: the paths of the files you read that show it\n"
     "\n"
     "Repositories of the project, with their recent commits:\n"
-    "- /w/tk-octo/_base/web\n"
+    "- /w/intermission/_base/web\n"
     "  abc1234 init\n"
-    "- /w/tk-octo/_base/api\n"
+    "- /w/intermission/_base/api\n"
     "  (no commits yet)\n"
     "\n"
     "Tasks of the project so far:\n"
@@ -1623,7 +1637,7 @@ def test_prompt_in_korean_asks_for_the_title_and_the_why_in_korean() -> None:
 def test_prompt_puts_the_backlog_first_and_asks_to_cite_it(tmp_path: Path) -> None:
     base = backlog_repo(tmp_path)
     write(base / "docs" / "backlog.md", TWO_ITEMS)
-    project = Project("tk-octo", tmp_path, base, ())
+    project = Project("intermission", tmp_path, base, ())
     backlog = BacklogFiles().backlog_of(base)
     assert backlog is not None
     context = SuggestionContext(backlogs={base: backlog})
@@ -1652,15 +1666,20 @@ def test_prompt_tells_the_backlogs_of_several_repositories_apart() -> None:
 
     told = suggest_prompt.prompt(PROMPT_PROJECT, context, ("feat", "fix"))
 
-    assert '<document index="1">\n<source>/w/tk-octo/_base/web/docs/backlog.md' in told
-    assert '<document index="2">\n<source>/w/tk-octo/_base/api/plans/later.md' in told
+    assert (
+        '<document index="1">\n<source>/w/intermission/_base/web/docs/backlog.md'
+        in told
+    )
+    assert (
+        '<document index="2">\n<source>/w/intermission/_base/api/plans/later.md' in told
+    )
     assert "- Fix the web login · from: WORK004" in told
     assert "- Page the export · from: discovered" in told
 
 
 def test_prompt_says_which_backlog_is_cut_and_where_the_rest_is() -> None:
     cut = Backlog("docs/backlog.md", "- First item · from: WORK004\n", cut=True)
-    project = Project("tk-octo", Path("/w/tk-octo"), PROMPT_WEB, ())
+    project = Project("intermission", Path("/w/intermission"), PROMPT_WEB, ())
     context = SuggestionContext(backlogs={PROMPT_WEB: cut})
 
     told = suggest_prompt.prompt(project, context, ("feat", "fix"))
@@ -1674,7 +1693,7 @@ def test_git_new_branch_name_that_is_free_has_no_problem(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_commit(tmp_path / "tk-octo")
+    project = project_with_a_commit(tmp_path / "intermission")
 
     assert Git().branch_problem(project, "feat/login") is None
 
@@ -1684,7 +1703,7 @@ def test_git_new_branch_name_git_refuses_is_a_problem(
     sandbox: "Sandbox", tmp_path: Path, name: str
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_commit(tmp_path / "tk-octo")
+    project = project_with_a_commit(tmp_path / "intermission")
 
     assert Git().branch_problem(project, name) == (
         f'"{name}" is not a valid branch name: choose another name.'
@@ -1696,7 +1715,7 @@ def test_git_new_branch_name_a_branch_has_is_a_problem(
     sandbox: "Sandbox", tmp_path: Path, where: str
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_commit(tmp_path / "tk-octo")
+    project = project_with_a_commit(tmp_path / "intermission")
     if where == "local":
         git("-C", project.base, "branch", "feat/login")
     else:
@@ -1709,15 +1728,20 @@ def test_git_new_branch_name_a_branch_has_is_a_problem(
 
 # The flow, run on stand-ins that keep what they were asked to do.
 
-ROOT = Path("/work/tk-octo")
+ROOT = Path("/work/intermission")
 
 
 def suggesting_project(root: Path, *others: str) -> Project:
     """Create the base worktrees of a project with these other repositories."""
-    bases = [root / "_base" / "tk-octo", *(root / "_base" / other for other in others)]
+    bases = [
+        root / "_base" / "intermission",
+        *(root / "_base" / other for other in others),
+    ]
     for base in bases:
         base.mkdir(parents=True)
-    return Project("tk-octo", root, bases[0], (), ("main",), repo_bases=tuple(bases))
+    return Project(
+        "intermission", root, bases[0], (), ("main",), repo_bases=tuple(bases)
+    )
 
 
 def claude_answers(sandbox: "Sandbox", structured: object, sleep: float = 0) -> None:
@@ -1741,7 +1765,7 @@ GOOD_SUGGESTION = {
 def test_claude_suggests_reading_only_in_the_base_worktree(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
 
     found = Claude(TASK_TYPES).suggest(project, SuggestionContext())
@@ -1777,7 +1801,7 @@ def test_claude_suggests_reading_only_in_the_base_worktree(
 def test_claude_may_read_the_other_repositories_of_the_project(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo", "web", "api")
+    project = suggesting_project(tmp_path / "intermission", "web", "api")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
 
     Claude(TASK_TYPES).suggest(project, SuggestionContext())
@@ -1790,11 +1814,15 @@ def test_claude_may_read_the_other_repositories_of_the_project(
 def test_claude_is_told_the_tasks_and_commits_but_not_who_owns_them(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo", "web")
+    project = suggesting_project(tmp_path / "intermission", "web")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
     tasks = [
-        TaskRecord("tk-octo", "feat/a", "claude", "Add the export", OWNER, "completed"),
-        TaskRecord("tk-octo", "fix/b", "codex", "Fix the import", OWNER, "started"),
+        TaskRecord(
+            "intermission", "feat/a", "claude", "Add the export", OWNER, "completed"
+        ),
+        TaskRecord(
+            "intermission", "fix/b", "codex", "Fix the import", OWNER, "started"
+        ),
     ]
     commits = {project.bases[0]: ["abc1234 feat: add the export"]}
 
@@ -1811,7 +1839,7 @@ def test_claude_is_told_the_tasks_and_commits_but_not_who_owns_them(
 def test_claude_is_told_the_backlog_of_the_project(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
     backlog = Backlog("docs/backlog.md", TWO_ITEMS)
 
@@ -1830,7 +1858,7 @@ def test_agent_is_told_backlogs_longer_than_an_argument_may_be(
     sandbox: "Sandbox", tmp_path: Path, kind: str
 ) -> None:
     # Linux refuses an argument over 128 KiB; five full backlogs are more.
-    project = suggesting_project(tmp_path / "tk-octo", "a", "b", "c", "d")
+    project = suggesting_project(tmp_path / "intermission", "a", "b", "c", "d")
     answer = {"suggestions": [GOOD_SUGGESTION]}
     if kind == "claude":
         claude_answers(sandbox, answer)
@@ -1856,7 +1884,7 @@ def test_agent_is_told_backlogs_longer_than_an_argument_may_be(
 def test_agent_is_asked_in_the_answer_language(
     sandbox: "Sandbox", tmp_path: Path, kind: str, language: Language | None
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     answer = {"suggestions": [GOOD_SUGGESTION]}
     kinds = {"claude": Claude, "codex": Codex}
     if kind == "claude":
@@ -1878,7 +1906,7 @@ def test_agent_is_asked_in_the_answer_language(
 def test_claude_shapes_an_idea_in_the_answer_language(
     sandbox: "Sandbox", tmp_path: Path, language: Language | None
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_plans(sandbox, {"work": [GOOD_WORK], "later": []})
     if language is None:
         claude = Claude(TASK_TYPES)
@@ -1900,7 +1928,7 @@ def test_claude_shapes_an_idea_in_the_answer_language(
 def test_claude_suggestions_that_are_not_whole_are_left_out(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     broken = [
         {**GOOD_SUGGESTION, "title": "   "},
         {**GOOD_SUGGESTION, "type": "magic"},
@@ -1920,7 +1948,7 @@ def test_claude_suggestions_that_are_not_whole_are_left_out(
 def test_claude_keeps_at_most_five_suggestions(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     many = [{**GOOD_SUGGESTION, "name": f"step-{n}"} for n in range(7)]
     claude_answers(sandbox, {"suggestions": many})
 
@@ -1943,7 +1971,7 @@ def test_claude_keeps_at_most_five_suggestions(
 def test_claude_answer_without_usable_suggestions_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path, structured: object, reason: str
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_answers(sandbox, structured)
 
     with pytest.raises(Failed) as failed:
@@ -1979,7 +2007,7 @@ def test_claude_that_fails_gives_one_line(
     exit: int,
     reason: str,
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     sandbox.install("claude")
     sandbox.reply("claude", stdout=stdout, stderr=stderr, exit=exit)
 
@@ -1992,7 +2020,7 @@ def test_claude_that_fails_gives_one_line(
 def test_claude_that_does_not_answer_in_time_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]}, sleep=TIMEOUT)
 
     with pytest.raises(Failed) as failed:
@@ -2004,7 +2032,7 @@ def test_claude_that_does_not_answer_in_time_is_a_reason(
 def test_claude_that_ctrl_c_stops_is_cancelled(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]}, sleep=TIMEOUT)
     main_thread = threading.main_thread().ident
     assert main_thread is not None
@@ -2045,9 +2073,9 @@ def files_of(call: list[str]) -> list[Path]:
 def test_codex_suggests_reading_only_in_the_base_worktree(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo", "web")
+    project = suggesting_project(tmp_path / "intermission", "web")
     codex_answers(sandbox, json.dumps({"suggestions": [GOOD_SUGGESTION]}))
-    tasks = [TaskRecord("tk-octo", "feat/a", "codex", "Add the export", OWNER)]
+    tasks = [TaskRecord("intermission", "feat/a", "codex", "Add the export", OWNER)]
 
     found = Codex(TASK_TYPES).suggest(project, SuggestionContext(tasks))
 
@@ -2068,7 +2096,7 @@ def test_codex_suggests_reading_only_in_the_base_worktree(
 def test_codex_is_told_the_backlog_of_the_project(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     codex_answers(sandbox, json.dumps({"suggestions": [GOOD_SUGGESTION]}))
     backlog = Backlog("docs/backlog.md", TWO_ITEMS)
 
@@ -2085,7 +2113,7 @@ def test_codex_is_told_the_backlog_of_the_project(
 def test_codex_is_given_the_schema_and_leaves_no_file_behind(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     sandbox.install("codex")
     sandbox.reply(
         "codex",
@@ -2120,7 +2148,7 @@ def test_codex_is_given_the_schema_and_leaves_no_file_behind(
 def test_codex_answer_without_usable_suggestions_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path, last_message: str, exit: int, reason: str
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     codex_answers(sandbox, last_message, exit=exit)
 
     with pytest.raises(Failed) as failed:
@@ -2133,7 +2161,7 @@ def test_codex_answer_without_usable_suggestions_is_a_reason(
 def test_codex_that_fails_gives_its_first_line_and_leaves_no_file(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     sandbox.install("codex")
     sandbox.reply("codex", "exec", stderr="Error: Not logged in\nmore", exit=1)
 
@@ -2147,7 +2175,7 @@ def test_codex_that_fails_gives_its_first_line_and_leaves_no_file(
 def test_codex_that_does_not_answer_in_time_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     codex_answers(sandbox, "{}", sleep=TIMEOUT)
 
     with pytest.raises(Failed) as failed:
@@ -2160,7 +2188,7 @@ def test_codex_that_does_not_answer_in_time_is_a_reason(
 def test_codex_that_ctrl_c_stops_is_cancelled_and_leaves_no_file(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     codex_answers(sandbox, "{}", sleep=TIMEOUT)
     main_thread = threading.main_thread().ident
     assert main_thread is not None
@@ -2179,7 +2207,7 @@ def test_codex_that_ctrl_c_stops_is_cancelled_and_leaves_no_file(
 def test_codex_without_a_temporary_folder_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     codex_answers(sandbox, "{}")
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
 
@@ -2201,7 +2229,7 @@ def test_codex_is_unavailable_when_it_is_not_installed(sandbox: "Sandbox") -> No
 def test_advisor_set_suggests_with_the_agent_of_the_kind(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
     advisors = AdvisorSet({"claude": Claude(TASK_TYPES)})
 
@@ -2312,7 +2340,13 @@ def serve_plan(plan_file: Path, *messages: object) -> list[Any]:
         for message in messages
     )
     done = subprocess.run(
-        [sys.executable, "-m", "tk_octo.work.plan_server", str(plan_file), *TASK_TYPES],
+        [
+            sys.executable,
+            "-m",
+            "intermission.work.plan_server",
+            str(plan_file),
+            *TASK_TYPES,
+        ],
         input=given,
         capture_output=True,
         encoding="utf-8",
@@ -2352,7 +2386,7 @@ def test_plan_server_lists_submit_plan_and_writes_the_plan_it_accepts(
 
     initialized, listed, submitted = answers
     assert initialized["result"]["protocolVersion"] == "2025-06-18"
-    assert initialized["result"]["serverInfo"]["name"] == "tk_octo"
+    assert initialized["result"]["serverInfo"]["name"] == "intermission"
     [tool] = listed["result"]["tools"]
     assert tool["name"] == "submit_plan"
     assert tool["inputSchema"] == plan_prompt.schema(TASK_TYPES)
@@ -2381,7 +2415,8 @@ def test_plan_server_refuses_a_plan_it_cannot_use_and_keeps_the_last_one(
     for refused in answers[1:]:
         assert refused["result"]["isError"] is True
     assert answers[1]["result"]["content"][0]["text"] == (
-        "tk-octo cannot use this plan: the plan holds no work that can be started. "
+        "intermission cannot use this plan: "
+        "the plan holds no work that can be started. "
         "Fix it and call submit_plan again."
     )
     assert json.loads(plan_file.read_text(encoding="utf-8")) == plan
@@ -2449,7 +2484,7 @@ def added_dirs(call: list[str]) -> list[str]:
 def test_advisor_set_shapes_an_idea_only_with_its_planners(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_plans(sandbox, {"work": [GOOD_WORK], "later": []})
     sandbox.install("codex", "grok")
     claude = Claude(TASK_TYPES)
@@ -2479,7 +2514,7 @@ def test_advisor_set_says_when_its_planner_is_not_installed() -> None:
 def test_claude_shapes_an_idea_on_the_terminal_reading_only(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     second = {**GOOD_WORK, "type": "feat", "name": "login-audit"}
     claude_plans(sandbox, {"work": [GOOD_WORK, second], "later": ["Drop v1"]})
 
@@ -2495,7 +2530,7 @@ def test_claude_shapes_an_idea_on_the_terminal_reading_only(
     assert call[call.index("--tools") + 1] == "Read,Grep,Glob"
     assert json.loads(call[call.index("--settings") + 1]) == {"disableAllHooks": True}
     assert "--strict-mcp-config" in call
-    assert call[call.index("--allowedTools") + 1] == "mcp__tk_octo__submit_plan"
+    assert call[call.index("--allowedTools") + 1] == "mcp__intermission__submit_plan"
     # The conversation is kept, for the user to open again.
     assert "--no-session-persistence" not in call
     folder = Path(call[call.index("--mcp-config") + 1]).parent
@@ -2511,10 +2546,12 @@ def test_claude_shapes_an_idea_on_the_terminal_reading_only(
 def test_claude_is_told_how_to_shape_and_hand_the_plan_without_the_owner(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo", "web")
+    project = suggesting_project(tmp_path / "intermission", "web")
     claude_plans(sandbox, {"work": [GOOD_WORK], "later": []})
     records = [
-        TaskRecord("tk-octo", "feat/a", "claude", "Add the export", OWNER, "started")
+        TaskRecord(
+            "intermission", "feat/a", "claude", "Add the export", OWNER, "started"
+        )
     ]
     commits = {project.base: ["abc1234 Add the login"]}
     backlogs = {project.base: Backlog("docs/backlog.md", "# Backlog\n- Retry")}
@@ -2546,7 +2583,7 @@ def test_claude_is_told_how_to_shape_and_hand_the_plan_without_the_owner(
 def test_claude_that_ends_without_a_plan_cancels(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_plans(sandbox)
 
     with pytest.raises(Cancelled):
@@ -2556,7 +2593,7 @@ def test_claude_that_ends_without_a_plan_cancels(
 def test_claude_whose_only_plan_was_refused_cancels(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_plans(sandbox, {"work": [{**GOOD_WORK, "details": ""}], "later": []})
 
     with pytest.raises(Cancelled):
@@ -2569,7 +2606,7 @@ def test_claude_whose_only_plan_was_refused_cancels(
 def test_claude_that_fails_before_a_plan_is_a_reason(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_plans(sandbox, exit=1)
 
     with pytest.raises(Failed) as failed:
@@ -2583,7 +2620,7 @@ def test_claude_that_fails_before_a_plan_is_a_reason(
 def test_claude_keeps_the_plan_it_submitted_before_it_failed(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = suggesting_project(tmp_path / "tk-octo")
+    project = suggesting_project(tmp_path / "intermission")
     claude_plans(sandbox, {"work": [GOOD_WORK], "later": []}, exit=1)
 
     found = Claude(TASK_TYPES).plan(project, SuggestionContext(), "retry logins")
@@ -2654,7 +2691,7 @@ def test_e2e_start_task_does_not_let_grok_suggest_and_asks_again(
     sandbox.install("grok")
 
     # Space octo, have an agent suggest, grok (refused), then no answer.
-    done = tk_octo(sandbox, "/start-task\n1\n3\n3\n")
+    done = run_intermission(sandbox, "/start-task\n1\n3\n3\n")
 
     assert_ended_cleanly(done)
     assert "grok cannot suggest tasks yet: choose claude or codex." in done.stdout
@@ -2666,9 +2703,9 @@ def test_e2e_start_task_does_not_let_grok_suggest_and_asks_again(
 
 
 PROJECT = Project(
-    name="tk-octo",
+    name="intermission",
     root=ROOT,
-    base=ROOT / "_base" / "tk-octo",
+    base=ROOT / "_base" / "intermission",
     branches=(Branch("feat/a", ROOT / "feat-a"), Branch("fix/b", ROOT / "fix-b")),
     base_branches=("main",),
 )
@@ -2681,7 +2718,7 @@ QUESTION = " Do you trust the files in this folder?\n ❯ 1. Yes\n   2. No"
 SUMMARY = "\n".join(
     [
         "Action: start_task",
-        "Object: Task tk-octo:feat/a",
+        "Object: Task intermission:feat/a",
         "Request: fix the login bug",
         "Space: octo",
         "Branch: feat/a",
@@ -2692,7 +2729,7 @@ SUMMARY = "\n".join(
 # What a start that goes well asks of the tools, in this order.
 OPEN_TAB = ("open_tab", "w1", str(ROOT / "feat-a"), "feat/a", "claude")
 START_AGENT = ("start_agent", "t7")
-RECORD = ("start", "tk-octo", "feat/a", "claude", "fix the login bug", OWNER)
+RECORD = ("start", "intermission", "feat/a", "claude", "fix the login bug", OWNER)
 CLOSE_TAB = ("close_tab", "tb9")
 READ = ("read", "t7")
 PRESS_ENTER = ("press_enter", "t7")
@@ -2997,7 +3034,7 @@ def test_flow_starts_the_agent_records_the_task_then_sends_the_summary() -> None
 
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
     assert console.answers == []
-    for word in ("tk-octo:feat/a", "claude", "octo"):
+    for word in ("intermission:feat/a", "claude", "octo"):
         assert word in console.shown[-1]
     assert "\n" not in console.shown[-1]
 
@@ -3065,7 +3102,7 @@ def test_flow_lists_every_space_and_marks_those_outside_a_project() -> None:
 
     console = world.flow("fix the login bug", "1")
 
-    assert console.shown[0] == ("Spaces:\n  1) [tk-octo] octo\n  2) [-] notes")
+    assert console.shown[0] == ("Spaces:\n  1) [intermission] octo\n  2) [-] notes")
 
 
 def test_flow_names_each_space_by_its_repo_and_its_own_name() -> None:
@@ -3083,8 +3120,8 @@ def test_flow_names_each_space_by_its_repo_and_its_own_name() -> None:
     console = world.flow("fix the login bug", "")
 
     assert console.shown[0] == (
-        "Spaces:\n  1) [tk-octo] octo\n  2) [tk-octo] feat-a\n"
-        "  3) [tk-octo] review\n  4) [-] notes"
+        "Spaces:\n  1) [intermission] octo\n  2) [intermission] feat-a\n"
+        "  3) [intermission] review\n  4) [-] notes"
     )
     assert "feat/a" not in console.shown[0]
 
@@ -3097,13 +3134,13 @@ def test_flow_takes_the_branch_and_the_agent_that_were_chosen() -> None:
     assert world.calls[:3] == [
         ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "grok"),
         START_AGENT,
-        ("start", "tk-octo", "fix/b", "grok", "fix the login bug", OWNER),
+        ("start", "intermission", "fix/b", "grok", "fix the login bug", OWNER),
     ]
 
 
 # A task its owner started on fix/b, and what resuming it with codex asks of
 # the tools: no branch is made and no task is recorded.
-FIX_B_TASK = TaskRecord("tk-octo", "fix/b", "claude", "fix the login bug", OWNER)
+FIX_B_TASK = TaskRecord("intermission", "fix/b", "claude", "fix the login bug", OWNER)
 RESUME_TAB = ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "codex")
 
 
@@ -3112,7 +3149,7 @@ def resumed(note: str | None, agent: str = "codex", tabs: str = "none") -> str:
     return "\n".join(
         [
             "Action: resume_task",
-            "Object: Task tk-octo:fix/b",
+            "Object: Task intermission:fix/b",
             "Request: fix the login bug",
             *([f"Note: {note}"] if note is not None else []),
             "Space: octo",
@@ -3135,7 +3172,7 @@ def test_flow_resumes_the_started_task_of_its_owner_and_records_nothing() -> Non
     assert summary in console.shown
     assert console.answers == []
     assert world.calls == [RESUME_TAB, START_AGENT, ("prompt", "t7", summary)]
-    assert console.shown[-1] == "Resumed Task tk-octo:fix/b with codex in octo."
+    assert console.shown[-1] == "Resumed Task intermission:fix/b with codex in octo."
 
 
 @pytest.mark.parametrize(
@@ -3215,7 +3252,7 @@ def test_flow_shows_the_tabs_that_already_work_in_the_folder_it_resumes_in() -> 
     console = world.flow("more", "1", "2", "2", "")
 
     summary = resumed(
-        "more", tabs="fix/b in octo (working), shell in notes, 1 in octo (tk-octo)"
+        "more", tabs="fix/b in octo (working), shell in notes, 1 in octo (intermission)"
     )
     assert summary in console.shown
     assert console.shown.count("Start? [Y/n] ") == 1
@@ -3242,7 +3279,7 @@ def test_flow_does_not_resume_a_task_completed_while_the_user_confirmed() -> Non
 
     assert resumed("more") in console.shown
     assert console.shown[-1] == (
-        "Task tk-octo:fix/b is no longer started: nothing was resumed."
+        "Task intermission:fix/b is no longer started: nothing was resumed."
     )
     assert world.calls == []
 
@@ -3280,7 +3317,8 @@ def test_flow_marks_a_completed_branch_and_asks_for_another() -> None:
     console = world.flow("fix the login bug", "1", "2", "1", "1", "")
 
     assert console.shown[2] == (
-        "Branches of tk-octo (space octo):\n  1) feat/a\n  2) fix/b (task completed)\n"
+        "Branches of intermission (space octo):\n  1) feat/a\n"
+        "  2) fix/b (task completed)\n"
         "  3) (new branch)"
     )
     assert "fix/b has a completed task: start new work on a new branch." in (
@@ -3298,7 +3336,7 @@ def test_flow_new_branch_name_of_a_completed_task_is_asked_again() -> None:
     assert "feat/login already has a task: choose another name." in console.shown
     assert world.calls[0] == (
         "add",
-        "tk-octo",
+        "intermission",
         "feat/login2",
         str(ROOT / "feat-login2"),
     )
@@ -3310,7 +3348,7 @@ def test_flow_offers_a_new_branch_when_every_branch_has_a_task() -> None:
     console = world.flow("fix the login bug", "1", "3", "", "login")
 
     assert console.shown[2] == (
-        "Branches of tk-octo (space octo):\n  1) feat/a (task started)\n"
+        "Branches of intermission (space octo):\n  1) feat/a (task started)\n"
         "  2) fix/b (task started)\n  3) (new branch)"
     )
     assert console.answers == []
@@ -3327,7 +3365,7 @@ def test_flow_asks_again_at_a_space_that_is_not_a_project() -> None:
         "choose a space that works in a folder of one."
     )
     assert console.shown[:4] == [
-        "Spaces:\n  1) [tk-octo] octo\n  2) [-] notes",
+        "Spaces:\n  1) [intermission] octo\n  2) [-] notes",
         "Choose [1-2]: ",
         reason,
         "Choose [1-2]: ",
@@ -3441,7 +3479,7 @@ def test_flow_shows_the_summary_in_full_when_it_cannot_be_sent() -> None:
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
     assert any("prompt failed" in line for line in after)
     assert SUMMARY in after
-    assert "tk-octo:feat/a" in console.shown[-1]
+    assert "intermission:feat/a" in console.shown[-1]
 
 
 def test_flow_shows_the_question_of_a_blocked_agent_and_sends_enter_on_ack() -> None:
@@ -3498,7 +3536,7 @@ def test_flow_sends_no_key_without_an_ack_and_shows_the_summary(
     after = console.shown[console.shown.index(QUESTION) + 1 :]
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, READ]
     assert SUMMARY in after
-    assert "tk-octo:feat/a" in console.shown[-1]
+    assert "intermission:feat/a" in console.shown[-1]
 
 
 @pytest.mark.parametrize(
@@ -3520,13 +3558,13 @@ def test_flow_shows_the_summary_when_a_blocked_agent_cannot_be_helped(
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, *calls]
     assert any(f"{failing} failed" in line for line in after)
     assert SUMMARY in after
-    assert "tk-octo:feat/a" in console.shown[-1]
+    assert "intermission:feat/a" in console.shown[-1]
 
 
-# The whole command: the installed tk-octo, run the way a user runs it, on a fake
+# The whole command: the installed intermission, run the way a user runs it, on a fake
 # Herdr and workbranch, a real git repository and a database of its own.
 
-TK_OCTO = Path(sys.executable).parent / "tk-octo"
+INTERMISSION_COMMAND = Path(sys.executable).parent / "intermission"
 AGENT = "t7"
 # The calls that only ask Herdr or workbranch something.
 READ_ONLY = {
@@ -3548,14 +3586,14 @@ def a_space_on_a_project(
     email: str | None = OWNER,
     base: str = "main",
 ) -> Path:
-    """Prepare the Herdr space ``octo`` on the project ``tk-octo``; return its root.
+    """Prepare the Herdr space ``octo`` on project ``intermission``; return its root.
 
     The project has the task folders ``feat-a`` and ``fix-b``, starts new ones
     from ``base``, and git commits there as ``email``. A second space,
     ``notes``, works outside every project. A new tab holds the agent ``t7``;
     how that agent settles is left to the test.
     """
-    root = tmp_path / "tk-octo"
+    root = tmp_path / "intermission"
     sandbox.install("herdr-app", "hc", "workbranch")
     sandbox.link("git")
     project = project_with_a_repo(root)
@@ -3568,7 +3606,7 @@ def a_space_on_a_project(
         app_space("w1", "octo", tmp_path / "elsewhere", ("tb1", ["t1"])),
         app_space("w2", "notes", tmp_path / "notes", ("tb2", ["t2"])),
     )
-    hc_shows(sandbox, "t1", tmp_path, now=root / "feat-a" / "tk-octo")
+    hc_shows(sandbox, "t1", tmp_path, now=root / "feat-a" / "intermission")
     hc_shows(sandbox, "t2", tmp_path / "notes")
     opened = {"tab": "tb9", "terminal": AGENT}
     sandbox.reply("herdr-app", "do", "tab.new", stdout=json.dumps(opened))
@@ -3593,10 +3631,12 @@ def agent_stops_at_a_question(sandbox: "Sandbox") -> None:
     sandbox.reply("hc", "keys", stdout="{}")
 
 
-def tk_octo(sandbox: "Sandbox", typed: str) -> subprocess.CompletedProcess[str]:
-    """Run tk-octo in a Herdr terminal of the sandbox, with ``typed`` as its input."""
+def run_intermission(
+    sandbox: "Sandbox", typed: str
+) -> subprocess.CompletedProcess[str]:
+    """Run intermission in a Herdr terminal of the sandbox, with ``typed`` as input."""
     return subprocess.run(
-        [TK_OCTO],
+        [INTERMISSION_COMMAND],
         input=typed,
         capture_output=True,
         encoding="utf-8",
@@ -3621,7 +3661,7 @@ def summary_of(root: Path, request: str = "로그인 버그") -> str:
     return "\n".join(
         [
             "Action: start_task",
-            "Object: Task tk-octo:feat/a",
+            "Object: Task intermission:feat/a",
             f"Request: {request}",
             "Space: octo",
             "Branch: feat/a",
@@ -3654,14 +3694,14 @@ def tab_created(
 
 
 def last_line(done: subprocess.CompletedProcess[str]) -> str:
-    """Return the last line tk-octo printed before its prompt came back."""
+    """Return the last line intermission printed before its prompt came back."""
     *_, last, prompt = done.stdout.splitlines()
     assert prompt == "> "
     return last
 
 
 def assert_ended_cleanly(done: subprocess.CompletedProcess[str]) -> None:
-    """Check that tk-octo went back to its prompt and ended without a traceback."""
+    """Check that intermission went back to its prompt and ended without a traceback."""
     assert done.returncode == 0
     assert done.stderr == ""
     assert "Traceback" not in done.stdout
@@ -3674,20 +3714,20 @@ def test_e2e_start_task_starts_the_agent_and_records_the_task(
     agent_starts(sandbox)
     summary = summary_of(root)
 
-    done = tk_octo(sandbox, "/start-task   로그인 버그  \n1\n1\n1\n\n")
+    done = run_intermission(sandbox, "/start-task   로그인 버그  \n1\n1\n1\n\n")
 
     assert_ended_cleanly(done)
     assert summary + "\nStart? [Y/n] " in done.stdout
     assert changes(sandbox) == [tab_created(root), sent(summary)]
     [task] = recorded(sandbox.database)
-    assert task["task_id"] == "tk-octo:feat/a"
-    assert task["project"] == "tk-octo"
+    assert task["task_id"] == "intermission:feat/a"
+    assert task["project"] == "intermission"
     assert task["branch"] == "feat/a"
     assert task["agent"] == "claude"
     assert task["title"] == "로그인 버그"
     assert task["status"] == "started"
     assert task["owner"] == OWNER
-    for word in ("tk-octo:feat/a", "claude", "octo"):
+    for word in ("intermission:feat/a", "claude", "octo"):
         assert word in last_line(done)
 
 
@@ -3698,7 +3738,7 @@ def test_e2e_refusing_the_summary_changes_nothing(
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n" + refusal)
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n" + refusal)
 
     assert_ended_cleanly(done)
     assert summary_of(root) in done.stdout
@@ -3714,7 +3754,7 @@ def test_e2e_start_task_alone_asks_what_the_agent_should_do(
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
 
-    done = tk_octo(sandbox, "/start-task\n1\n1\n1\n1\n   \n 로그인 버그 \n\n")
+    done = run_intermission(sandbox, "/start-task\n1\n1\n1\n1\n   \n 로그인 버그 \n\n")
 
     assert_ended_cleanly(done)
     assert done.stdout.count("What should the agent do? ") == 2
@@ -3728,7 +3768,7 @@ def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
-    first = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    first = run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     # The agent of the first start still works in the task folder, in tb8.
     app_lists(
         sandbox,
@@ -3747,18 +3787,18 @@ def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
     summary = "\n".join(
         [
             "Action: resume_task",
-            "Object: Task tk-octo:feat/a",
+            "Object: Task intermission:feat/a",
             "Request: 로그인 버그",
             "Note: 테스트도 보기",
             "Space: octo",
             "Branch: feat/a",
             "Agent: codex",
             f"Folder: {root / 'feat-a'}",
-            "Tabs: 1 in octo (tk-octo), feat/a in octo (working)",
+            "Tabs: 1 in octo (intermission), feat/a in octo (working)",
         ]
     )
 
-    again = tk_octo(sandbox, "/start-task 테스트도 보기\n1\n1\n2\n\n")
+    again = run_intermission(sandbox, "/start-task 테스트도 보기\n1\n1\n2\n\n")
 
     assert "(task started)" not in first.stdout
     assert_ended_cleanly(again)
@@ -3769,7 +3809,9 @@ def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
         sent(summary),
     ]
     assert recorded(sandbox.database) == before
-    assert last_line(again) == "[+] Resumed Task tk-octo:feat/a with codex in octo."
+    assert (
+        last_line(again) == "[+] Resumed Task intermission:feat/a with codex in octo."
+    )
 
 
 def test_e2e_started_branch_of_someone_else_is_asked_again(
@@ -3777,12 +3819,14 @@ def test_e2e_started_branch_of_someone_else_is_asked_again(
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
-    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     before = recorded(sandbox.database)
-    git("-C", root / "_base" / "tk-octo", "config", "user.email", "lee@example.com")
+    git(
+        "-C", root / "_base" / "intermission", "config", "user.email", "lee@example.com"
+    )
     calls = len(changes(sandbox))
 
-    again = tk_octo(sandbox, "/start-task 두 번째 일\n1\n1\n")
+    again = run_intermission(sandbox, "/start-task 두 번째 일\n1\n1\n")
 
     assert_ended_cleanly(again)
     assert (
@@ -3800,7 +3844,7 @@ def test_e2e_started_branch_of_someone_else_is_asked_again(
 def the_agent_tab_is_listed(sandbox: "Sandbox", tmp_path: Path, root: Path) -> None:
     """Let the next ``herdr-app ls`` show the tab /start-task opened.
 
-    The agent ``t7`` works in the task folder of ``feat/a``. tk-octo's own
+    The agent ``t7`` works in the task folder of ``feat/a``. intermission's own
     terminal ``t1`` works there too, in the tab ``tb1``.
     """
     app_lists(
@@ -3822,31 +3866,32 @@ def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
-    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     the_agent_tab_is_listed(sandbox, tmp_path, root)
     summary = "\n".join(
         [
             "Action: complete_task",
-            "Object: Task tk-octo:feat/a",
+            "Object: Task intermission:feat/a",
             "Request: 로그인 버그",
             "Agent: claude",
             f"Folder: {root / 'feat-a'}",
-            "Tabs: 1 in octo (tk-octo, stays open), feat/a in octo (working)",
+            "Tabs: 1 in octo (intermission, stays open), feat/a in octo (working)",
         ]
     )
 
-    done = tk_octo(sandbox, "/complete-task\n1\n\n")
+    done = run_intermission(sandbox, "/complete-task\n1\n\n")
 
     assert_ended_cleanly(done)
-    assert "Started tasks:\n  1) tk-octo:feat/a — 로그인 버그\n" in done.stdout
+    assert "Started tasks:\n  1) intermission:feat/a — 로그인 버그\n" in done.stdout
     assert summary + "\nComplete? [Y/n] " in done.stdout
-    assert "[*] tk-octo runs in 1 in octo: close it yourself when you are done." in (
-        done.stdout
+    assert (
+        "[*] intermission runs in 1 in octo: close it yourself when you are done."
+        in (done.stdout)
     )
-    assert last_line(done) == "[+] Completed Task tk-octo:feat/a."
+    assert last_line(done) == "[+] Completed Task intermission:feat/a."
     [task] = recorded(sandbox.database)
     assert (task["task_id"], task["status"], task["title"], task["owner"]) == (
-        "tk-octo:feat/a",
+        "intermission:feat/a",
         "completed",
         "로그인 버그",
         OWNER,
@@ -3868,12 +3913,12 @@ def test_e2e_completed_branch_is_marked_and_cannot_be_started_again(
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
-    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     the_agent_tab_is_listed(sandbox, tmp_path, root)
-    tk_octo(sandbox, "/complete-task\n1\n\n")
+    run_intermission(sandbox, "/complete-task\n1\n\n")
     calls = len(changes(sandbox))
 
-    again = tk_octo(sandbox, "/start-task 다시\n1\n1\n")
+    again = run_intermission(sandbox, "/start-task 다시\n1\n1\n")
 
     assert_ended_cleanly(again)
     assert "feat/a (task completed)" in again.stdout
@@ -3889,11 +3934,11 @@ def test_e2e_refusing_to_complete_changes_nothing(
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
-    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     the_agent_tab_is_listed(sandbox, tmp_path, root)
     calls = len(changes(sandbox))
 
-    done = tk_octo(sandbox, "/complete-task\n1\n" + refusal)
+    done = run_intermission(sandbox, "/complete-task\n1\n" + refusal)
 
     assert_ended_cleanly(done)
     assert last_line(done).removeprefix("Complete? [Y/n] ") == "[-] Cancelled."
@@ -3906,7 +3951,7 @@ def test_e2e_complete_task_without_a_task_creates_no_database(
 ) -> None:
     a_space_on_a_project(sandbox, tmp_path)
 
-    done = tk_octo(sandbox, "/complete-task\n")
+    done = run_intermission(sandbox, "/complete-task\n")
 
     assert_ended_cleanly(done)
     assert done.stdout == "> [-] No task is started.\n> \n"
@@ -3919,16 +3964,18 @@ def test_e2e_only_the_owner_completes_a_task(
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
-    tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     the_agent_tab_is_listed(sandbox, tmp_path, root)
-    git("-C", root / "_base" / "tk-octo", "config", "user.email", "lee@example.com")
+    git(
+        "-C", root / "_base" / "intermission", "config", "user.email", "lee@example.com"
+    )
     calls = len(changes(sandbox))
 
-    done = tk_octo(sandbox, "/complete-task\n1\n\n")
+    done = run_intermission(sandbox, "/complete-task\n1\n\n")
 
     assert_ended_cleanly(done)
     assert (
-        f"Task tk-octo:feat/a is owned by {OWNER}, not lee@example.com: "
+        f"Task intermission:feat/a is owned by {OWNER}, not lee@example.com: "
         "only its owner completes it."
     ) in done.stdout
     assert "Complete? [Y/n] " not in done.stdout
@@ -3943,12 +3990,12 @@ def test_e2e_database_of_another_ontology_is_a_reason_for_completing(
     make_database_of_another_ontology(sandbox.database)
     before = (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns)
 
-    done = tk_octo(sandbox, "/complete-task\n")
+    done = run_intermission(sandbox, "/complete-task\n")
 
     assert_ended_cleanly(done)
     assert done.stdout == (
         f"> [-] The database {sandbox.database} was made by another version of "
-        "tk-octo: delete it or set TK_OCTO_DB to start a new one.\n> \n"
+        "intermission: delete it or set INTERMISSION_DB to start a new one.\n> \n"
     )
     assert changes(sandbox) == []
     assert (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns) == (
@@ -3962,10 +4009,10 @@ def test_e2e_space_outside_every_project_is_asked_again(
     a_space_on_a_project(sandbox, tmp_path)
     agent_starts(sandbox)
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n2\n")
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n2\n")
 
     assert_ended_cleanly(done)
-    assert "> [*] Spaces:\n  1) [tk-octo] octo\n  2) [-] notes\n" in done.stdout
+    assert "> [*] Spaces:\n  1) [intermission] octo\n  2) [-] notes\n" in done.stdout
     assert (
         "Choose [1-2]: [-] notes is not a workbranch project: "
         "choose a space that works in a folder of one.\n"
@@ -3982,7 +4029,7 @@ def test_e2e_no_email_in_git_stops_before_the_confirmation(
     a_space_on_a_project(sandbox, tmp_path, email=None)
     agent_starts(sandbox)
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
 
     assert_ended_cleanly(done)
     assert "user.email" in done.stdout
@@ -4000,12 +4047,12 @@ def test_e2e_database_of_another_ontology_stops_before_the_branches(
 
     before = (sandbox.database.read_bytes(), sandbox.database.stat().st_mtime_ns)
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
 
     assert_ended_cleanly(done)
     assert (
-        f"The database {sandbox.database} was made by another version of tk-octo: "
-        "delete it or set TK_OCTO_DB to start a new one.\n"
+        f"The database {sandbox.database} was made by another version of intermission: "
+        "delete it or set INTERMISSION_DB to start a new one.\n"
     ) in done.stdout
     assert "Branches of" not in done.stdout
     assert changes(sandbox) == []
@@ -4020,7 +4067,7 @@ def test_e2e_blocked_agent_gets_enter_on_ack_and_then_the_summary(
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_stops_at_a_question(sandbox)
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n\n")
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n\n")
 
     assert_ended_cleanly(done)
     assert QUESTION in done.stdout
@@ -4043,7 +4090,7 @@ def test_e2e_blocked_agent_gets_enter_on_ack_and_then_the_summary(
         ["send", AGENT],
     ]
     [task] = recorded(sandbox.database)
-    assert task["task_id"] == "tk-octo:feat/a"
+    assert task["task_id"] == "intermission:feat/a"
 
 
 def test_e2e_blocked_agent_gets_no_key_without_an_ack(
@@ -4053,7 +4100,7 @@ def test_e2e_blocked_agent_gets_no_key_without_an_ack(
     root = a_space_on_a_project(sandbox, tmp_path)
     agent_stops_at_a_question(sandbox)
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
 
     assert_ended_cleanly(done)
     after_the_question = done.stdout.partition(QUESTION)[2]
@@ -4061,7 +4108,7 @@ def test_e2e_blocked_agent_gets_no_key_without_an_ack(
     assert "Start? [Y/n] " not in after_the_question
     assert changes(sandbox) == [tab_created(root)]
     [task] = recorded(sandbox.database)
-    assert task["task_id"] == "tk-octo:feat/a"
+    assert task["task_id"] == "intermission:feat/a"
 
 
 def test_e2e_ctrl_c_while_the_agent_starts_closes_the_tab_and_records_no_task(
@@ -4071,13 +4118,13 @@ def test_e2e_ctrl_c_while_the_agent_starts_closes_the_tab_and_records_no_task(
     sandbox.reply("hc", "wait", AGENT, sleep=TIMEOUT)
 
     with subprocess.Popen(
-        [TK_OCTO],
+        [INTERMISSION_COMMAND],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         encoding="utf-8",
         env=sandbox.env | {"HC_TERMINAL_ID": "t1"},
-        # A terminal sends Ctrl+C to tk-octo and to the command it waits for.
+        # A terminal sends Ctrl+C to intermission and to the command it waits for.
         start_new_session=True,
     ) as process:
         assert process.stdin is not None
@@ -4274,7 +4321,7 @@ def test_workbranch_add_that_fails_gives_its_reason(
 # A new branch, made with workbranch once the user has confirmed.
 
 NEW = Branch("feat/login", ROOT / "feat-login")
-ADD = ("add", "tk-octo", "feat/login", str(ROOT / "feat-login"))
+ADD = ("add", "intermission", "feat/login", str(ROOT / "feat-login"))
 
 
 def lines(console: Script) -> list[str]:
@@ -4287,18 +4334,18 @@ def test_flow_makes_a_new_branch_named_after_its_type_then_starts_there() -> Non
 
     console = world.flow("fix the login bug", "1", "3", "", "login", "1", "")
 
-    assert "Object: Task tk-octo:feat/login" in lines(console)
+    assert "Object: Task intermission:feat/login" in lines(console)
     assert "Branch: feat/login (new)" in lines(console)
     assert f"Folder: {ROOT / 'feat-login'}" in lines(console)
     assert world.calls == [
         ADD,
         ("open_tab", "w1", str(ROOT / "feat-login"), "feat/login", "claude"),
         START_AGENT,
-        ("start", "tk-octo", "feat/login", "claude", "fix the login bug", OWNER),
+        ("start", "intermission", "feat/login", "claude", "fix the login bug", OWNER),
         ("prompt", "t7", world.calls[-1][2]),
     ]
     assert "Branch: feat/login (new)" in world.calls[-1][2].splitlines()
-    assert "tk-octo:feat/login" in console.shown[-1]
+    assert "intermission:feat/login" in console.shown[-1]
 
 
 def test_flow_takes_the_task_type_that_was_typed() -> None:
@@ -4307,7 +4354,12 @@ def test_flow_takes_the_task_type_that_was_typed() -> None:
     console = world.flow("fix it", "1", "3", "fix", "login", "1", "")
 
     assert "Branch: fix/login (new)" in lines(console)
-    assert world.calls[0] == ("add", "tk-octo", "fix/login", str(ROOT / "fix-login"))
+    assert world.calls[0] == (
+        "add",
+        "intermission",
+        "fix/login",
+        str(ROOT / "fix-login"),
+    )
 
 
 def test_flow_names_a_new_branch_after_a_feature_base_without_asking_a_type() -> None:
@@ -4316,11 +4368,11 @@ def test_flow_names_a_new_branch_after_a_feature_base_without_asking_a_type() ->
     console = world.flow("fix it", "1", "3", "login", "1", "")
 
     assert not any(line.startswith("Task type") for line in lines(console))
-    assert "Object: Task tk-octo:feat/x-login" in lines(console)
+    assert "Object: Task intermission:feat/x-login" in lines(console)
     assert "Branch: feat/x-login (new)" in lines(console)
     assert world.calls[0] == (
         "add",
-        "tk-octo",
+        "intermission",
         "feat/x-login",
         str(ROOT / "feat-x-login"),
     )
@@ -4448,7 +4500,7 @@ def workbranch_adds(
     sandbox: "Sandbox", root: Path, task: tuple[str, str], base: str
 ) -> None:
     """Let the fake workbranch add ``task``: listed from then on beside the others."""
-    sandbox.reply("workbranch", "add", stdout=f"[+] Created: {task[0]}/tk-octo\n")
+    sandbox.reply("workbranch", "add", stdout=f"[+] Created: {task[0]}/intermission\n")
     workbranch_lists(sandbox, listed_project(root, *TASKS, task, bases=(base,)))
 
 
@@ -4468,7 +4520,7 @@ def test_e2e_start_task_on_a_new_branch_makes_it_then_starts_there(
     summary = "\n".join(
         [
             "Action: start_task",
-            f"Object: Task tk-octo:{branch}",
+            f"Object: Task intermission:{branch}",
             "Request: 로그인 버그",
             "Space: octo",
             f"Branch: {branch} (new)",
@@ -4477,7 +4529,7 @@ def test_e2e_start_task_on_a_new_branch_makes_it_then_starts_there(
         ]
     )
 
-    done = tk_octo(sandbox, f"/start-task 로그인 버그\n1\n3\n{typed}1\n\n")
+    done = run_intermission(sandbox, f"/start-task 로그인 버그\n1\n3\n{typed}1\n\n")
 
     assert_ended_cleanly(done)
     assert summary + "\nStart? [Y/n] " in done.stdout
@@ -4489,9 +4541,9 @@ def test_e2e_start_task_on_a_new_branch_makes_it_then_starts_there(
     adding = [call[:2] for call in sandbox.calls()].index(["workbranch", "add"])
     assert sandbox.folders()[adding] == root
     [task] = recorded(sandbox.database)
-    assert task["task_id"] == f"tk-octo:{branch}"
+    assert task["task_id"] == f"intermission:{branch}"
     assert task["branch"] == branch
-    assert f"tk-octo:{branch}" in last_line(done)
+    assert f"intermission:{branch}" in last_line(done)
 
 
 def test_e2e_start_task_starts_the_work_claude_suggests(
@@ -4504,7 +4556,7 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     summary = "\n".join(
         [
             "Action: start_task",
-            "Object: Task tk-octo:fix/login-retry",
+            "Object: Task intermission:fix/login-retry",
             "Request: Retry the login when the token expired",
             "Space: octo",
             "Branch: fix/login-retry (new)",
@@ -4516,7 +4568,7 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     )
 
     # Space octo, have an agent suggest, claude, the first suggestion, Start.
-    done = tk_octo(sandbox, "/start-task\n1\n3\n1\n1\n\n")
+    done = run_intermission(sandbox, "/start-task\n1\n3\n1\n1\n\n")
 
     assert_ended_cleanly(done)
     assert summary + "\nStart? [Y/n] " in done.stdout
@@ -4524,14 +4576,14 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     assert len(asked) == 1
     assert asked[0][asked[0].index("--tools") + 1] == "Read,Grep,Glob"
     asking = [call[0] for call in sandbox.calls()].index("claude")
-    assert sandbox.folders()[asking] == root / "_base" / "tk-octo"
+    assert sandbox.folders()[asking] == root / "_base" / "intermission"
     assert [call for call in changes(sandbox) if call[0] != "claude"] == [
         ["workbranch", "add", "fix-login-retry"],
         tab_created(root, "fix-login-retry", "fix/login-retry"),
         sent(summary),
     ]
     [task] = recorded(sandbox.database)
-    assert task["task_id"] == "tk-octo:fix/login-retry"
+    assert task["task_id"] == "intermission:fix/login-retry"
     assert task["title"] == "Retry the login when the token expired"
 
 
@@ -4542,14 +4594,14 @@ def test_e2e_start_task_starts_the_work_shaped_with_claude(
     workbranch_adds(sandbox, root, ("fix-login-retry", "fix/login-retry"), "main")
     agent_starts(sandbox)
     claude_plans(sandbox, {"work": [GOOD_WORK], "later": ["Drop the old login"]})
-    base = root / "_base" / "tk-octo"
+    base = root / "_base" / "intermission"
     backlog = base / "docs" / "backlog.md"
     write(backlog, TWO_ITEMS)
     untouched = git_status(base)
     summary = "\n".join(
         [
             "Action: start_task",
-            "Object: Task tk-octo:fix/login-retry",
+            "Object: Task intermission:fix/login-retry",
             "Request: Retry the login when the token expired",
             "Space: octo",
             "Branch: fix/login-retry (new)",
@@ -4564,7 +4616,7 @@ def test_e2e_start_task_starts_the_work_shaped_with_claude(
     )
 
     # Space octo, shape an idea, claude, the idea, claude does it, Start.
-    done = tk_octo(sandbox, "/start-task\n1\n2\n1\nretry logins\n1\n\n")
+    done = run_intermission(sandbox, "/start-task\n1\n2\n1\nretry logins\n1\n\n")
 
     assert_ended_cleanly(done)
     assert "Start 1 task? [Y/n] " in done.stdout
@@ -4572,15 +4624,15 @@ def test_e2e_start_task_starts_the_work_shaped_with_claude(
     assert shaping[-2:] == ["--", "retry logins"]
     assert shaping[shaping.index("--tools") + 1] == "Read,Grep,Glob"
     asking = [call[0] for call in sandbox.calls()].index("claude")
-    assert sandbox.folders()[asking] == root / "_base" / "tk-octo"
+    assert sandbox.folders()[asking] == root / "_base" / "intermission"
     assert [call for call in changes(sandbox) if call[0] != "claude"] == [
         ["workbranch", "add", "fix-login-retry"],
         tab_created(root, "fix-login-retry", "fix/login-retry"),
         sent(summary),
     ]
     [task] = recorded(sandbox.database)
-    assert task["task_id"] == "tk-octo:fix/login-retry"
-    # The backlog was named to the agent, and tk-octo changed no file of the
+    assert task["task_id"] == "intermission:fix/login-retry"
+    # The backlog was named to the agent, and intermission changed no file of the
     # project: the later work is only in the summary.
     [told] = sandbox.kept()
     assert f"- {backlog}" in told
@@ -4593,10 +4645,10 @@ def test_e2e_claude_suggests_in_the_answer_language_saved(
 ) -> None:
     a_space_on_a_project(sandbox, tmp_path)
     claude_answers(sandbox, {"suggestions": [GOOD_SUGGESTION]})
-    tk_octo(sandbox, "/settings\n1\n2\n")
+    run_intermission(sandbox, "/settings\n1\n2\n")
 
     # Space octo, have an agent suggest, claude, then leave the suggestions.
-    done = tk_octo(sandbox, "/start-task\n1\n3\n1\n")
+    done = run_intermission(sandbox, "/start-task\n1\n3\n1\n")
 
     assert_ended_cleanly(done)
     [told] = [given for given in sandbox.inputs() if "Suggest what" in given]
@@ -4611,7 +4663,7 @@ def test_e2e_settings_that_cannot_be_used_are_told_and_english_is_asked(
     sandbox.config.parent.mkdir(parents=True, exist_ok=True)
     sandbox.config.write_text('answer_language = "ko"\nbroken\n')
 
-    done = tk_octo(sandbox, "/start-task\n1\n3\n1\n")
+    done = run_intermission(sandbox, "/start-task\n1\n3\n1\n")
 
     assert_ended_cleanly(done)
     problem = f"[-] The settings in {sandbox.config} cannot be used: "
@@ -4627,7 +4679,7 @@ def test_e2e_refusing_a_new_branch_makes_nothing(
     root = a_space_on_a_project(sandbox, tmp_path)
     workbranch_adds(sandbox, root, ("feat-login", "feat/login"), "main")
 
-    done = tk_octo(sandbox, "/start-task 로그인 버그\n1\n3\n\nlogin\n1\nn\n")
+    done = run_intermission(sandbox, "/start-task 로그인 버그\n1\n3\n\nlogin\n1\nn\n")
 
     assert_ended_cleanly(done)
     assert "Branch: feat/login (new)" in done.stdout
@@ -4688,7 +4740,7 @@ def test_flow_new_branch_name_that_has_a_task_is_asked_again() -> None:
     assert "feat/login already has a task: choose another name." in console.shown
     assert world.calls[0] == (
         "add",
-        "tk-octo",
+        "intermission",
         "feat/login2",
         str(ROOT / "feat-login2"),
     )
@@ -4719,14 +4771,14 @@ def test_tasks_database_behind_a_folder_that_cannot_be_entered_is_a_reason(
 ) -> None:
     locked = tmp_path / "locked"
     locked.mkdir(mode=0o000)
-    monkeypatch.setenv("TK_OCTO_DB", str(locked / "octo.db"))
+    monkeypatch.setenv("INTERMISSION_DB", str(locked / "intermission.db"))
     try:
         with pytest.raises(Failed) as failed:
-            TaskDatabase().records_of("tk-octo")
+            TaskDatabase().records_of("intermission")
     finally:
         locked.chmod(0o700)
 
-    assert str(failed.value).startswith(f"The database {locked / 'octo.db'}")
+    assert str(failed.value).startswith(f"The database {locked / 'intermission.db'}")
 
 
 def test_workbranch_feature_base_that_cannot_name_a_folder_is_a_reason() -> None:
@@ -4758,7 +4810,7 @@ def test_workbranch_add_that_fails_after_making_the_folder_says_so(
 def test_git_interrupted_name_check_is_not_an_invalid_name(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
-    project = Project("tk-octo", tmp_path, tmp_path / "_base" / "tk-octo", ())
+    project = Project("intermission", tmp_path, tmp_path / "_base" / "intermission", ())
     sandbox.install("git")
     sandbox.reply("git", "check-ref-format", sleep=TIMEOUT)
     main_thread = threading.main_thread().ident
@@ -4786,7 +4838,7 @@ def test_git_branch_in_the_way_of_the_new_name_is_a_problem(
     sandbox: "Sandbox", tmp_path: Path, existing: str, reason: str
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_commit(tmp_path / "tk-octo")
+    project = project_with_a_commit(tmp_path / "intermission")
     git("-C", project.base, "branch", existing)
 
     assert reason in (Git().branch_problem(project, "feat/login") or "")
@@ -4796,7 +4848,7 @@ def test_git_unrelated_branch_with_the_same_start_is_no_problem(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     sandbox.link("git")
-    project = project_with_a_commit(tmp_path / "tk-octo")
+    project = project_with_a_commit(tmp_path / "intermission")
     git("-C", project.base, "branch", "feature")
 
     assert Git().branch_problem(project, "feat/login") is None
@@ -4823,14 +4875,14 @@ def test_git_new_branch_name_in_another_repository_is_a_problem(
 
 # The /complete-task flow, on the same stand-ins.
 
-TASK_A = TaskRecord("tk-octo", "feat/a", "claude", "fix the login bug", OWNER)
-TASK_C = TaskRecord("tk-octo", "feat/c", "codex", "gone", OWNER)
+TASK_A = TaskRecord("intermission", "feat/a", "claude", "fix the login bug", OWNER)
+TASK_C = TaskRecord("intermission", "feat/c", "codex", "gone", OWNER)
 AGENT_TAB = FoundTab("tb1", "feat/a", "octo", working=False, own=False)
-COMPLETE = ("complete", "tk-octo:feat/a", OWNER)
+COMPLETE = ("complete", "intermission:feat/a", OWNER)
 COMPLETE_SUMMARY = "\n".join(
     [
         "Action: complete_task",
-        "Object: Task tk-octo:feat/a",
+        "Object: Task intermission:feat/a",
         "Request: fix the login bug",
         "Agent: claude",
         f"Folder: {ROOT / 'feat-a'}",
@@ -4845,7 +4897,7 @@ def test_complete_flow_records_the_task_then_closes_its_tab() -> None:
     console = world.completing("1", "")
 
     assert world.calls == [COMPLETE, ("close_tab", "tb1")]
-    assert console.shown[-1] == "Completed Task tk-octo:feat/a."
+    assert console.shown[-1] == "Completed Task intermission:feat/a."
     assert console.answers == []
 
 
@@ -4855,8 +4907,8 @@ def test_complete_flow_lists_the_started_tasks_and_shows_the_summary() -> None:
     console = world.completing("1", "")
 
     assert console.shown[:4] == [
-        "Started tasks:\n  1) tk-octo:feat/a — fix the login bug\n"
-        "  2) tk-octo:feat/c — gone",
+        "Started tasks:\n  1) intermission:feat/a — fix the login bug\n"
+        "  2) intermission:feat/c — gone",
         "Choose [1-2]: ",
         COMPLETE_SUMMARY,
         "Complete? [Y/n] ",
@@ -4907,12 +4959,12 @@ def test_complete_flow_without_a_started_task_is_a_reason() -> None:
         ),
         (
             World(open_records=[TASK_A], email_set=None),
-            f"git has no user.email in {ROOT / '_base' / 'tk-octo'}: "
+            f"git has no user.email in {ROOT / '_base' / 'intermission'}: "
             "set it to complete the task.",
         ),
         (
             World(open_records=[TASK_A], email_set="lee@example.com"),
-            f"Task tk-octo:feat/a is owned by {OWNER}, not lee@example.com: "
+            f"Task intermission:feat/a is owned by {OWNER}, not lee@example.com: "
             "only its owner completes it.",
         ),
         (
@@ -4947,7 +4999,7 @@ def test_complete_flow_without_a_tab_still_completes_the_task() -> None:
 
     assert "Tabs: none" in console.shown[2].splitlines()
     assert world.calls == [COMPLETE]
-    assert console.shown[-1] == "Completed Task tk-octo:feat/a."
+    assert console.shown[-1] == "Completed Task intermission:feat/a."
 
 
 def test_complete_flow_of_a_branch_without_a_folder_closes_no_tab() -> None:
@@ -4956,7 +5008,7 @@ def test_complete_flow_of_a_branch_without_a_folder_closes_no_tab() -> None:
     console = world.completing("1", "")
 
     assert console.shown[2].splitlines()[-2:] == ["Folder: none", "Tabs: none"]
-    assert world.calls == [("complete", "tk-octo:feat/c", OWNER)]
+    assert world.calls == [("complete", "intermission:feat/c", OWNER)]
 
 
 def test_complete_flow_closes_no_tab_when_the_task_is_not_completed() -> None:
@@ -4981,23 +5033,23 @@ def test_complete_flow_reports_a_tab_that_stays_open_and_closes_the_rest() -> No
     assert console.shown[-3:] == [
         "feat/a in octo is still open: close_tab failed",
         "shell in octo is still open: close_tab failed",
-        "Completed Task tk-octo:feat/a.",
+        "Completed Task intermission:feat/a.",
     ]
 
 
-def test_complete_flow_leaves_the_tab_tk_octo_runs_in() -> None:
+def test_complete_flow_leaves_the_tab_intermission_runs_in() -> None:
     own = FoundTab("tb3", "octo", "octo", working=False, own=True)
     world = World(open_records=[TASK_A], tabs=[AGENT_TAB, own])
 
     console = world.completing("1", "")
 
-    assert "Tabs: feat/a in octo, octo in octo (tk-octo, stays open)" in (
+    assert "Tabs: feat/a in octo, octo in octo (intermission, stays open)" in (
         console.shown[2].splitlines()
     )
     assert world.calls == [COMPLETE, ("close_tab", "tb1")]
     assert console.shown[-2:] == [
-        "tk-octo runs in octo in octo: close it yourself when you are done.",
-        "Completed Task tk-octo:feat/a.",
+        "intermission runs in octo in octo: close it yourself when you are done.",
+        "Completed Task intermission:feat/a.",
     ]
 
 
@@ -5011,7 +5063,7 @@ def test_complete_flow_leaves_a_tab_that_left_the_task_folder_open() -> None:
     assert world.tabs_read == 2
     assert console.shown[-2:] == [
         "feat/a in octo is still open: it no longer works only in the task folder.",
-        "Completed Task tk-octo:feat/a.",
+        "Completed Task intermission:feat/a.",
     ]
 
 
@@ -5023,7 +5075,7 @@ def test_complete_flow_closes_no_tab_when_the_tabs_cannot_be_read_again() -> Non
     assert world.calls == [COMPLETE]
     assert console.shown[-2:] == [
         "No tab was closed: hc: the terminals cannot be read",
-        "Completed Task tk-octo:feat/a.",
+        "Completed Task intermission:feat/a.",
     ]
 
 
@@ -5035,7 +5087,7 @@ def test_complete_flow_does_not_look_again_without_a_tab_to_close() -> None:
 
     assert world.tabs_read == 1
     assert world.calls == [COMPLETE]
-    assert console.shown[-1] == "Completed Task tk-octo:feat/a."
+    assert console.shown[-1] == "Completed Task intermission:feat/a."
 
 
 class Typist(Screen):
@@ -5179,7 +5231,7 @@ def test_flow_starts_the_suggested_work_on_its_new_branch() -> None:
     summary = "\n".join(
         [
             "Action: start_task",
-            "Object: Task tk-octo:fix/login-retry",
+            "Object: Task intermission:fix/login-retry",
             "Request: Retry the login when the token expired",
             "Space: octo",
             "Branch: fix/login-retry (new)",
@@ -5194,12 +5246,12 @@ def test_flow_starts_the_suggested_work_on_its_new_branch() -> None:
     assert not any(line.startswith("Name of the new branch") for line in lines(console))
     assert console.shown.count("Agents:\n  1) claude\n  2) codex\n  3) grok") == 1
     assert world.calls == [
-        ("add", "tk-octo", SUGGESTED.name, str(SUGGESTED.folder)),
+        ("add", "intermission", SUGGESTED.name, str(SUGGESTED.folder)),
         ("open_tab", "w1", str(SUGGESTED.folder), SUGGESTED.name, "claude"),
         START_AGENT,
         (
             "start",
-            "tk-octo",
+            "intermission",
             SUGGESTED.name,
             "claude",
             "Retry the login when the token expired",
@@ -5237,18 +5289,23 @@ def test_flow_shows_each_suggestion_with_why_and_evidence() -> None:
 
 
 def test_flow_gives_the_agent_the_tasks_and_recent_commits_of_the_project() -> None:
-    records = [TaskRecord("tk-octo", "feat/a", "claude", "first", OWNER, "completed")]
+    records = [
+        TaskRecord("intermission", "feat/a", "claude", "first", OWNER, "completed")
+    ]
     world = suggesting_world(records=records, commits={PROJECT.base: ["abc1234 init"]})
 
     world.flow("", *SUGGEST)
 
     assert world.asked == [
-        ("claude", "tk-octo", records, {PROJECT.base: ["abc1234 init"]})
+        ("claude", "intermission", records, {PROJECT.base: ["abc1234 init"]})
     ]
 
 
 def test_flow_gives_the_agent_the_backlog_of_each_repository() -> None:
-    web, api = Path("/work/tk-octo/_base/web"), Path("/work/tk-octo/_base/api")
+    web, api = (
+        Path("/work/intermission/_base/web"),
+        Path("/work/intermission/_base/api"),
+    )
     project = replace(PROJECT, repo_bases=(web, api))
     backlog = Backlog("docs/backlog.md", "- Retry the login · from: WORK004\n")
     world = suggesting_world(project=project, backlogs={api: backlog})
@@ -5259,7 +5316,7 @@ def test_flow_gives_the_agent_the_backlog_of_each_repository() -> None:
 
 
 def test_flow_leaves_out_a_backlog_that_cannot_be_used_and_says_why() -> None:
-    reason = "tk-octo/docs/backlog.md cannot be used as a backlog: it is a folder."
+    reason = "intermission/docs/backlog.md cannot be used as a backlog: it is a folder."
     world = suggesting_world(backlogs={PROJECT.base: reason})
 
     console = world.flow("", *SUGGEST, "1", "", marking=True)
@@ -5286,7 +5343,7 @@ def test_flow_leaves_out_suggestions_on_branches_that_have_a_task() -> None:
     console = world.flow("", *SUGGEST, "1", "")
 
     assert "Start which?\n  1) [feat] Export the tasks as CSV" in console.shown
-    export = ("add", "tk-octo", "feat/export", str(ROOT / "feat-export"))
+    export = ("add", "intermission", "feat/export", str(ROOT / "feat-export"))
     assert world.calls[0] == export
 
 
@@ -5300,7 +5357,7 @@ def test_flow_leaves_out_a_suggestion_whose_branch_has_a_task_and_a_folder() -> 
     assert "Start which?\n  1) [feat] Export the tasks as CSV" in console.shown
     assert world.calls[0] == (
         "add",
-        "tk-octo",
+        "intermission",
         "feat/export",
         str(ROOT / "feat-export"),
     )
@@ -5364,7 +5421,7 @@ def test_flow_says_it_is_asking_the_agent_before_it_waits() -> None:
     console = world.flow("", *SUGGEST)
 
     asking = (
-        "Asking claude what to start next in tk-octo. "
+        "Asking claude what to start next in intermission. "
         "This can take a few minutes; Ctrl+C cancels."
     )
     assert console.shown.index(asking) < console.shown.index(
@@ -5411,7 +5468,7 @@ def test_flow_marks_its_progress_as_information_and_the_start_as_good() -> None:
 
     assert f"[*] Creating {SUGGESTED.name} with workbranch..." in console.shown
     assert "[*] Starting claude in octo..." in console.shown
-    assert console.shown[-1].startswith("[+] Started Task tk-octo:")
+    assert console.shown[-1].startswith("[+] Started Task intermission:")
     # The summary is not a message: its lines stay as they are.
     assert "Action: start_task" in lines(console)
 
@@ -5439,7 +5496,7 @@ def test_flow_waits_for_the_agent_inside_one_wait() -> None:
     console = world.flow("", *SUGGEST, marking=True)
 
     wait = (
-        "wait: Asking claude what to start next in tk-octo "
+        "wait: Asking claude what to start next in intermission "
         "(This can take a few minutes; Ctrl+C cancels.)"
     )
     start = console.shown.index(wait)
@@ -5454,7 +5511,7 @@ def test_flow_ends_the_wait_when_the_agent_fails() -> None:
     console = world.flow("", *SUGGEST, marking=True)
 
     assert console.shown[-3:-1] == [
-        "wait: Asking claude what to start next in tk-octo "
+        "wait: Asking claude what to start next in intermission "
         "(This can take a few minutes; Ctrl+C cancels.)",
         "waited",
     ]
@@ -5465,7 +5522,7 @@ def test_complete_flow_marks_its_end_as_good() -> None:
 
     console = world.completing("1", "", marking=True)
 
-    assert console.shown[-1] == "[+] Completed Task tk-octo:feat/a."
+    assert console.shown[-1] == "[+] Completed Task intermission:feat/a."
 
 
 RETRY = Suggestion(
@@ -5499,7 +5556,7 @@ def shaped_summary(work: Suggestion, branch: Branch, agent: str) -> str:
     return "\n".join(
         [
             "Action: start_task",
-            f"Object: Task tk-octo:{branch.name}",
+            f"Object: Task intermission:{branch.name}",
             f"Request: {work.title}",
             "Space: octo",
             f"Branch: {branch.name} (new)",
@@ -5556,19 +5613,20 @@ def test_flow_starts_each_piece_of_shaped_work_on_its_own_new_branch() -> None:
     assert "Agent to do the work:\n  1) claude\n  2) codex\n  3) grok" in console.shown
     assert "Start 2 tasks? [Y/n] " in console.shown
     assert world.calls == [
-        ("add", "tk-octo", RETRY_BRANCH.name, str(RETRY_BRANCH.folder)),
+        ("add", "intermission", RETRY_BRANCH.name, str(RETRY_BRANCH.folder)),
         ("open_tab", "w1", str(RETRY_BRANCH.folder), RETRY_BRANCH.name, "codex"),
         START_AGENT,
-        ("start", "tk-octo", RETRY_BRANCH.name, "codex", RETRY.title, OWNER),
+        ("start", "intermission", RETRY_BRANCH.name, "codex", RETRY.title, OWNER),
         ("prompt", "t7", retry),
-        ("add", "tk-octo", AUDIT_BRANCH.name, str(AUDIT_BRANCH.folder)),
+        ("add", "intermission", AUDIT_BRANCH.name, str(AUDIT_BRANCH.folder)),
         ("open_tab", "w1", str(AUDIT_BRANCH.folder), AUDIT_BRANCH.name, "codex"),
         START_AGENT,
-        ("start", "tk-octo", AUDIT_BRANCH.name, "codex", AUDIT.title, OWNER),
+        ("start", "intermission", AUDIT_BRANCH.name, "codex", AUDIT.title, OWNER),
         ("prompt", "t7", audit),
     ]
     assert (
-        console.shown[-1] == "Started Task tk-octo:feat/login-audit with codex in octo."
+        console.shown[-1]
+        == "Started Task intermission:feat/login-audit with codex in octo."
     )
 
 
@@ -5662,7 +5720,7 @@ def test_flow_tells_the_user_how_to_come_back_before_it_opens_the_agent() -> Non
 
     opening = (
         "Opening claude to shape the idea with you. "
-        "Exit claude once it has handed the plan to tk-octo."
+        "Exit claude once it has handed the plan to intermission."
     )
     assert opening in console.shown
 
@@ -5686,7 +5744,7 @@ class Interrupted(Failed):
 
 
 def recording(work: Suggestion, branch: Branch) -> tuple[str, ...]:
-    return ("start", "tk-octo", branch.name, "claude", work.title, OWNER)
+    return ("start", "intermission", branch.name, "claude", work.title, OWNER)
 
 
 def test_flow_starts_the_rest_when_one_piece_of_work_fails_and_says_how_each_went() -> (
@@ -5708,9 +5766,9 @@ def test_flow_starts_the_rest_when_one_piece_of_work_fails_and_says_how_each_wen
     ]
     results = console.shown[console.shown.index("Results:") + 1 :]
     assert results == [
-        "Started Task tk-octo:fix/login-retry with claude in octo.",
+        "Started Task intermission:fix/login-retry with claude in octo.",
         "feat/login-audit: The task was not recorded: the database is gone",
-        "Started Task tk-octo:fix/login-message with claude in octo.",
+        "Started Task intermission:fix/login-message with claude in octo.",
     ]
 
 
@@ -5734,7 +5792,9 @@ def test_flow_ctrl_c_starts_no_more_work_and_keeps_what_started(
     ]
     assert world.calls[-1] == second
     results = console.shown[console.shown.index("Results:") + 1 :]
-    assert results[0] == "Started Task tk-octo:fix/login-retry with claude in octo."
+    assert (
+        results[0] == "Started Task intermission:fix/login-retry with claude in octo."
+    )
     assert results[1].startswith("feat/login-audit: ")
     assert results[2] == "fix/login-message: not started: Ctrl+C stopped the rest."
     assert len(results) == 3
