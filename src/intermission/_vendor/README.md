@@ -1,6 +1,6 @@
 # Vendored code
 
-Third-party source kept inside tk-octo. `vendor.toml` records where each package
+Third-party source kept inside intermission. `vendor.toml` records where each package
 came from, and `tests/test_vendor.py` checks the files against that record.
 
 ## nano_onto
@@ -13,7 +13,7 @@ commit. Its license is `nano_onto.LICENSE`.
 
 - `nano_onto/` holds upstream files only. Our own files (this README,
   `vendor.toml`, the license copy) stay beside it, never inside it.
-- Only `tk_octo.ontology` imports from this folder.
+- Only `intermission.ontology` imports from this folder.
 - Write our code outside this folder. Change a vendored file only when there is
   no other way. Then edit it in place (no patch files) and add it to `changes`
   in `vendor.toml` with the reason. The test fails when a changed file is not
@@ -23,11 +23,13 @@ commit. Its license is `nano_onto.LICENSE`.
 ## See what we changed
 
 ```sh
-git diff vendor/nano-onto/1a9e6fd -- src/tk_octo/_vendor/nano_onto
+git diff vendor/nano-onto/1a9e6fd:src/tk_octo/_vendor/nano_onto HEAD:src/intermission/_vendor/nano_onto
 ```
 
 The tag marks the commit that added the unmodified upstream files. An empty diff
-means the vendored code is unmodified.
+means the vendored code is unmodified. The command names both folders because
+the package was called `tk_octo` when the tag was made, and it compares the
+last commit, so commit a change before you check it.
 
 ## Update to a newer upstream commit
 

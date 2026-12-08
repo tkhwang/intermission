@@ -1,11 +1,11 @@
-"""Command-line entry point for tk-octo."""
+"""Command-line entry point for intermission."""
 
 import argparse
 import contextlib
 import importlib
 from collections.abc import Sequence
 
-from tk_octo import __version__
+from intermission import __version__
 
 
 def echo() -> None:
@@ -22,9 +22,9 @@ def echo() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the tk-octo command and return its exit code."""
+    """Run the intermission command and return its exit code."""
     parser = argparse.ArgumentParser(
-        prog="tk-octo",
+        prog="intermission",
         description=(
             "Echo each line you type. "
             "Press Ctrl+D (on Windows, Ctrl+Z then Enter) or Ctrl+C to exit."

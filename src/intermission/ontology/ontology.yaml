@@ -1,9 +1,9 @@
-# The tk-octo ontology: what exists and what may happen.
+# The intermission ontology: what exists and what may happen.
 #
 # The engine reads this file. Each label and description is the source of truth
 # for what its name means, so keep one meaning per name and write it here.
 
-name: octo
+name: intermission
 version: 0.1.0
 
 roles:

@@ -1,4 +1,4 @@
-"""Tests for the tk-octo ontology and its first action, ``start_task``.
+"""Tests for the intermission ontology and its first action, ``start_task``.
 
 Every test runs the vendored nano-onto engine for real, on a SQLite database in
 a temporary folder. Nothing is mocked.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tk_octo.ontology import (
+from intermission.ontology import (
     Actor,
     Engine,
     Ontology,
@@ -47,7 +47,7 @@ def no_engine_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def engine(tmp_path: Path) -> Iterator[Engine]:
     """Open the engine on a new database that goes away with the test."""
-    opened = open_engine(tmp_path / "octo.db")
+    opened = open_engine(tmp_path / "intermission.db")
     with closing(opened.store):
         yield opened
 
@@ -77,8 +77,8 @@ def meanings(ontology: Ontology) -> dict[str, str | None]:
 def command_line(
     *args: str, schema: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run the engine's command-line module, on the tk-octo ontology by default."""
-    definition = resources.files("tk_octo.ontology") / "ontology.yaml"
+    """Run the engine's command-line module, on the intermission ontology by default."""
+    definition = resources.files("intermission.ontology") / "ontology.yaml"
     with resources.as_file(definition) as ours:
         return subprocess.run(
             [
@@ -100,7 +100,7 @@ def test_definition_has_the_first_role_object_and_action() -> None:
     ontology = load_ontology()
     task = ontology.object_types["Task"]
 
-    assert ontology.name == "octo"
+    assert ontology.name == "intermission"
     assert "owner" in ontology.roles
     assert task.primary_key == "task_id"
     assert {"task_id", "title", "status", "owner"} <= set(task.properties)
@@ -181,7 +181,7 @@ def test_every_execution_is_recorded(engine: Engine) -> None:
 
 
 def test_database_is_created_and_can_be_reopened(tmp_path: Path) -> None:
-    database = tmp_path / "octo.db"
+    database = tmp_path / "intermission.db"
 
     first = open_engine(database)
     with closing(first.store):
@@ -197,8 +197,8 @@ def test_database_is_created_and_can_be_reopened(tmp_path: Path) -> None:
 
 
 def test_database_of_another_ontology_is_refused_and_closed(tmp_path: Path) -> None:
-    database = tmp_path / "octo.db"
-    definition = resources.files("tk_octo.ontology") / "ontology.yaml"
+    database = tmp_path / "intermission.db"
+    definition = resources.files("intermission.ontology") / "ontology.yaml"
     other = tmp_path / "other.yaml"
     other.write_text(
         definition.read_text(encoding="utf-8") + "\ndescription: Another ontology.\n",
@@ -223,7 +223,7 @@ def test_database_of_another_ontology_is_refused_and_closed(tmp_path: Path) -> N
 
 
 def test_start_task_runs_from_the_engines_command_line(tmp_path: Path) -> None:
-    database = ("--db", str(tmp_path / "octo.db"))
+    database = ("--db", str(tmp_path / "intermission.db"))
     as_owner = ("--actor", "tk", "--role", "owner")
 
     checked = command_line("validate")

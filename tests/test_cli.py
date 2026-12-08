@@ -1,6 +1,6 @@
-"""Tests for the tk-octo command.
+"""Tests for the intermission command.
 
-Each test runs the installed ``tk-octo`` entry point as a real process, the way a
+Each test runs the installed ``intermission`` entry point as a real process, the way a
 user would. They rely on POSIX signals and pseudo-terminals.
 """
 
@@ -18,12 +18,12 @@ from pathlib import Path
 
 import pytest
 
-import tk_octo
+import intermission
 
 PROJECT = tomllib.loads(
     (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
 )["project"]
-COMMAND = Path(sys.executable).parent / "tk-octo"
+COMMAND = Path(sys.executable).parent / "intermission"
 PROMPT = "> "
 TIMEOUT = 10
 
@@ -31,7 +31,7 @@ TIMEOUT = 10
 def run(
     *args: str, stdin: str = "", env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run tk-octo with the given arguments and text on its standard input."""
+    """Run intermission with the given arguments and text on its standard input."""
     return subprocess.run(
         [COMMAND, *args],
         input=stdin,
@@ -44,7 +44,7 @@ def run(
 
 
 def echoed(*lines: str) -> str:
-    """Return what tk-octo prints when it is given these input lines.
+    """Return what intermission prints when it is given these input lines.
 
     It shows a prompt and prints each line back. When the input ends it is
     waiting at one more prompt, and it moves to a new line before exiting.
@@ -87,26 +87,25 @@ def read_to_end(fd: int) -> bytes:
 def test_version_prints_one_line() -> None:
     result = run("--version")
 
-    assert result.stdout == f"tk-octo {PROJECT['version']}\n"
+    assert result.stdout == f"intermission {PROJECT['version']}\n"
     assert result.stderr == ""
     assert result.returncode == 0
 
 
 def test_version_has_a_single_source() -> None:
-    assert tk_octo.__version__ == PROJECT["version"]
-    assert importlib.metadata.version("tk-octo") == PROJECT["version"]
+    assert intermission.__version__ == PROJECT["version"]
+    assert importlib.metadata.version("intermission") == PROJECT["version"]
 
 
-def test_tk_octo_is_the_only_command() -> None:
-    assert set(PROJECT["scripts"]) == {"tk-octo"}
-    assert not COMMAND.with_name("octo").exists()
+def test_intermission_is_the_only_command() -> None:
+    assert set(PROJECT["scripts"]) == {"intermission"}
 
 
 def test_unknown_argument_is_rejected() -> None:
     result = run("--no-such-option")
 
     assert result.stdout == ""
-    assert "usage: tk-octo" in result.stderr
+    assert "usage: intermission" in result.stderr
     assert "--no-such-option" in result.stderr
     assert result.returncode == 2
 

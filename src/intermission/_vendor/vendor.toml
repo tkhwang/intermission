@@ -1,4 +1,4 @@
-# Third-party code vendored into tk-octo. README.md in this folder has the rules,
+# Third-party code vendored into intermission. README.md in this folder has the rules,
 # and tests/test_vendor.py checks the vendored files against this record.
 
 [nano_onto]
