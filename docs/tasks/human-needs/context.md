@@ -54,7 +54,7 @@ Beck 의 홈페이지에 적힌 "Principles for Augmented Development" (https://
 
 ## 지금 상태 (`main` 의 `84503d9`, 이름 바꾸기 뒤)
 
-- 이름은 `intermission` 이다: 패키지 `intermission`, 명령 `intermission`, ontology 이름 `intermission`. GitHub 저장소 이름은 아직 `tkhwang/tk-octo` 다.
+- 이름은 `intermission` 이다: 패키지 `intermission`, 명령 `intermission`, ontology 이름 `intermission`. GitHub 저장소 이름도 `tkhwang/intermission` 으로 바꾸었다.
 - 설정과 기록은 `~/.config/intermission/config.toml`, `~/.config/intermission/intermission.db` 에 둔다 (환경 변수 `INTERMISSION_CONFIG`, `INTERMISSION_DB`). 예전 `~/.config/tk-octo/` 의 데이터는 옮기지 않고 새로 시작한다.
 - `intermission` 명령은 TUI 다. `/start-task`, `/complete-task`, `/settings` 가 있다. Herdr.app 의 tab 에 agent (claude, codex, grok) 를 띄우고, 새 branch 는 `workbranch add` 로 만든다.
 - ontology 에는 role `owner`, object `Task` (project 와 branch 로 식별), action `start_task`, `complete_task` 가 있다. 명령이 ontology 를 실제로 쓴다.

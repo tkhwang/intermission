@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tkhwang/tk-octo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/tkhwang/tk-octo/ci.yml?branch=main&style=flat-square&label=CI&color=C1734B" alt="CI 상태"></a>
+  <a href="https://github.com/tkhwang/intermission/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/tkhwang/intermission/ci.yml?branch=main&style=flat-square&label=CI&color=C1734B" alt="CI 상태"></a>
   <img src="https://img.shields.io/badge/python-3.13-322F29?style=flat-square&logo=python&logoColor=F4EEE2" alt="Python 3.13">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5878A0?style=flat-square" alt="MIT license"></a>
 </p>
@@ -20,7 +20,7 @@
 **intermission 은 AI 코딩 agent 가 feature 하나를 끝내면, 다음 feature 로 바로 넘어가지 않고 막간에 정리 (tidy) 를 하게 돕습니다.** 그래야 다음 feature 도 쉽게 만들 수 있습니다. Kent Beck 의 "features with futures" 에서 출발했습니다.
 
 ```sh
-git clone https://github.com/tkhwang/tk-octo.git intermission
+git clone https://github.com/tkhwang/intermission.git
 cd intermission
 uv sync               # uv 가 필요합니다. Python 3.13 이 없으면 내려받습니다
 uv run intermission   # message 창이 열립니다. /help 로 명령을 봅니다

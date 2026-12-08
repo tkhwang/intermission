@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tkhwang/tk-octo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/tkhwang/tk-octo/ci.yml?branch=main&style=flat-square&label=CI&color=C1734B" alt="CI status"></a>
+  <a href="https://github.com/tkhwang/intermission/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/tkhwang/intermission/ci.yml?branch=main&style=flat-square&label=CI&color=C1734B" alt="CI status"></a>
   <img src="https://img.shields.io/badge/python-3.13-322F29?style=flat-square&logo=python&logoColor=F4EEE2" alt="Python 3.13">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5878A0?style=flat-square" alt="MIT license"></a>
 </p>
@@ -20,7 +20,7 @@
 **When an AI coding agent finishes a feature, intermission helps it pause and tidy up before moving on to the next one.** That keeps the next feature easy to build too. It starts from Kent Beck's "features with futures".
 
 ```sh
-git clone https://github.com/tkhwang/tk-octo.git intermission
+git clone https://github.com/tkhwang/intermission.git
 cd intermission
 uv sync               # needs uv; it downloads Python 3.13 if you do not have it
 uv run intermission   # opens the message window; /help lists the commands
