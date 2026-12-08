@@ -1,12 +1,12 @@
 # ontology 원칙
 
-tk-octo 의 ontology 는 아래 여덟 가지 원칙을 따른다. 모든 object, link, action 에 적용된다.
+intermission 의 ontology 는 아래 여덟 가지 원칙을 따른다. 모든 object, link, action 에 적용된다.
 
 ## 원칙
 
 1. **용어 하나에 뜻 하나.** object, property, link, action 의 이름을 대화, 문서, 코드에서 똑같이 쓴다. 뜻은 ontology 정의의 `label` 과 `description` 에 적고 그것을 원본으로 삼는다.
 2. **action 은 의도를 담은 명령이다.** `start_task`, `complete_task` 처럼 하려는 일을 이름으로 쓴다. `update_task` 같은 범용 수정 action 은 만들지 않는다.
-3. **상태는 action 으로만 바뀐다.** octo 코드는 object 를 직접 고치지 않고 항상 action 을 실행한다.
+3. **상태는 action 으로만 바뀐다.** intermission 코드는 object 를 직접 고치지 않고 항상 action 을 실행한다.
 4. **action 하나는 aggregate 하나만 바꾼다.** 다른 aggregate 는 rule 에서 읽기만 한다. 지켜야 할 조건은 그 action 의 rule 로 적는다.
 5. **실행된 action 이 domain event 다.** 무슨 일이 있었는지는 실행 기록에서 읽는다. event 저장소를 따로 만들지 않는다.
 6. **action 은 event 로 시작된다.** event 는 두 종류다. 바깥 event 는 사용자의 행위처럼 ontology 밖에서 온 것이고, 안쪽 event 는 다른 action 이 일으킨 state change 다. state change 는 link 로 이어진 object 로만 전파된다.

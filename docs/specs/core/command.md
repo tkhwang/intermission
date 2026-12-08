@@ -1,17 +1,17 @@
-# tk-octo 명령
+# intermission 명령
 
-`tk-octo` 는 이 패키지가 제공하는 하나뿐인 실행 명령이다. 진입점은 `tk_octo.cli:main` 이다.
+`intermission` 는 이 패키지가 제공하는 하나뿐인 실행 명령이다. 진입점은 `intermission.cli:main` 이다.
 
 ## 인자
 
 | 실행 | 동작 | 종료 코드 |
 |---|---|---|
-| `tk-octo` | 입력한 줄을 그대로 되돌린다 (아래 Echo) | 0 |
-| `tk-octo --version` | stdout 에 `tk-octo <버전>` 한 줄을 낸다 | 0 |
-| `tk-octo --help` | 사용법과 끝내는 키를 보여 준다 | 0 |
+| `intermission` | 입력한 줄을 그대로 되돌린다 (아래 Echo) | 0 |
+| `intermission --version` | stdout 에 `intermission <버전>` 한 줄을 낸다 | 0 |
+| `intermission --help` | 사용법과 끝내는 키를 보여 준다 | 0 |
 | 모르는 인자 | stderr 에 사용법을 내고 stdout 은 비운다 | 2 |
 
-버전은 `pyproject.toml` 의 `version` 한 곳에서 나온다. `tk_octo.__version__` 은 설치된 패키지 정보에서 읽는다.
+버전은 `pyproject.toml` 의 `version` 한 곳에서 나온다. `intermission.__version__` 은 설치된 패키지 정보에서 읽는다.
 
 ## Echo
 
@@ -26,5 +26,5 @@
 
 - echo 를 시작할 때 표준 라이브러리 `readline` 을 불러온다. 그래서 한글처럼 폭이 넓은 글자를 지워도 줄이 깨지지 않는다.
 - `readline` 이 없는 환경(Windows 등)에서도 echo 는 동작한다.
-- `tk_octo.cli` 를 import 하는 것만으로는 `readline` 을 불러오지 않는다.
+- `intermission.cli` 를 import 하는 것만으로는 `readline` 을 불러오지 않는다.
 - 확인된 환경은 editline 을 쓰는 Python 이다 (macOS 의 Homebrew Python, uv 가 내려받는 Python). GNU readline 으로 만든 Python 과 Windows 는 확인되지 않았다.

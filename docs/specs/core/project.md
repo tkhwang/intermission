@@ -2,12 +2,12 @@
 
 ## 패키지
 
-- 배포 이름은 `tk-octo`, import 이름은 `tk_octo` 이고 코드는 `src/tk_octo/` 에 있다.
+- 배포 이름은 `intermission`, import 이름은 `intermission` 이고 코드는 `src/intermission/` 에 있다.
 - python 3.13 이상에서 동작한다. `.python-version` 은 3.13 이다.
 - uv 로 관리한다. build backend 는 `uv_build` 이고 `uv.lock` 을 저장소에 둔다.
 - 실행 의존성은 `pyyaml` 하나다. 넣은 ontology 엔진이 쓴다. 개발용 도구(pytest, ruff, ty)는 `[dependency-groups]` 의 `dev` 에 있다.
 - license 는 MIT 다. 넣은 제3자 소스의 license 사본도 `license-files` 에 있어 배포 패키지에 함께 실린다.
-- 제3자 소스는 `src/tk_octo/_vendor/` 에 넣어 패키지와 함께 배포한다 (`docs/specs/onto/engine.md`).
+- 제3자 소스는 `src/intermission/_vendor/` 에 넣어 패키지와 함께 배포한다 (`docs/specs/onto/engine.md`).
 
 ## 검사
 
@@ -22,14 +22,14 @@
 - pytest 는 strict 설정이다. 모르는 설정 키와 등록하지 않은 marker 는 오류다.
 - ruff 규칙은 `E`, `F`, `UP`, `B`, `SIM`, `I` 이고 줄 길이는 88 이다.
 - `ruff format` 은 markdown 문서 안의 python 코드 블록도 검사한다. 문서에 넣은 python 예시도 format 검사를 통과해야 한다.
-- ruff 와 ty 는 `src/tk_octo/_vendor` 를 검사하지 않는다. 넣은 소스는 upstream 의 기준을 따른다. ruff 는 파일을 직접 지정해도 제외하고 (`force-exclude`), ty 는 `--force-exclude` 를 붙여야 제외한다.
-- 테스트는 `tests/` 에 있다. `tests/test_cli.py` 는 설치된 `tk-octo` 를 실제로 실행해 확인한다. 신호와 가상 터미널을 쓰므로 POSIX 에서만 실행된다.
-- `src/tk_octo/<name>/` 의 테스트는 `tests/test_<name>.py` 이고, `src/tk_octo/_vendor/` 의 테스트는 `tests/test_vendor.py` 다. `src/tk_octo/__init__.py` 의 `__version__` 은 `tests/test_cli.py` 가 확인한다.
+- ruff 와 ty 는 `src/intermission/_vendor` 를 검사하지 않는다. 넣은 소스는 upstream 의 기준을 따른다. ruff 는 파일을 직접 지정해도 제외하고 (`force-exclude`), ty 는 `--force-exclude` 를 붙여야 제외한다.
+- 테스트는 `tests/` 에 있다. `tests/test_cli.py` 는 설치된 `intermission` 를 실제로 실행해 확인한다. 신호와 가상 터미널을 쓰므로 POSIX 에서만 실행된다.
+- `src/intermission/<name>/` 의 테스트는 `tests/test_<name>.py` 이고, `src/intermission/_vendor/` 의 테스트는 `tests/test_vendor.py` 다. `src/intermission/__init__.py` 의 `__version__` 은 `tests/test_cli.py` 가 확인한다.
 
 ## CI
 
 - GitHub Actions 의 `.github/workflows/ci.yml` 이 push 와 pull request 마다 돈다.
-- `ubuntu-latest` 에서 uv 0.13.12 로 `uv sync --locked` 를 한 뒤 위 네 검사와 `uv run tk-octo --version` 을 실행한다.
+- `ubuntu-latest` 에서 uv 0.13.12 로 `uv sync --locked` 를 한 뒤 위 네 검사와 `uv run intermission --version` 을 실행한다.
 - action 은 commit SHA 로 고정하고, 권한은 `contents: read` 만 준다.
 
 ## 문서
