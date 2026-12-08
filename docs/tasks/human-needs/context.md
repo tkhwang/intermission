@@ -9,7 +9,7 @@
 
 1. 이 파일이 들어 있는 branch 를 받는다.
 2. Claude Code 에 이렇게 요청한다: "`docs/tasks/human-needs/context.md` 를 읽고 Kent Beck human needs 방향 논의를 이어서 하자."
-3. 아직 정한 것은 없다. 정할 것은 "정해야 할 것", 제안은 "다음 할 일" 에 있다.
+3. 정한 것은 "정한 것", 정할 것은 "정해야 할 것", 제안은 "다음 할 일" 에 있다. "검토 결론" 의 스케치 (`kind: feature | tidy` 등) 는 "정한 것" 이전의 생각이다. 둘이 다르면 "정한 것" 을 따른다.
 
 ## 질문
 
@@ -94,18 +94,64 @@ Beck 의 필요별로 할 수 있는 것 (스케치이고 아직 설계하지 �
 - rule 은 ontology 를 거치는 action 에만 걸린다. Claude Code 가 MCP 를 거치지 않고 파일을 직접 고치면 막을 수 없다. 그래서 rule 이 지키는 것은 파일 쓰기가 아니라 일의 모델 (task, mode, 승인, 완료) 이다. struggle mode 를 제대로 강제하려면 코드 변경도 action 으로 들어오는 자체 agent loop 가 필요하다.
 - 지금 tk-octo 에는 echo 와 action 하나만 있다. Claude Code 를 대체할 도구가 아니라 실험이라고 기대치를 잡는다.
 
+## 두 번째 발표: Forest & Desert & Genie
+
+- 출처: Craft Conference 2026 (Budapest) 발표. 영상 (2026-10-27 공개): https://www.youtube.com/watch?v=amQnub3sHIQ . 자동 생성 자막 전체를 읽고 정리했다.
+- 2025 년 발표 "The Forest & The Desert Are Parallel Universes" 에 genie 를 더한 것이다. 원래 글: https://newsletter.kentbeck.com/p/forest-and-desert
+
+요점:
+
+- desert 는 자원이 모자라리라고, forest 는 충분하리라고 가정한다. 둘 다 그 가정이 스스로를 실현한다. genie 는 원래 일어나던 쪽을 증폭한다. desert 에서는 토큰과 agent 수와 통제가 늘고, forest 에서는 실험, 학습, 대안을 위한 시간이 는다.
+- features / futures 그래프가 여기서도 나온다. feature 만 내면 futures 가 0 에 닿는 것이 "desert 의 그래프" 다. forest 의 방식은 feature 뒤 genie 의 "다음 feature 갈까요?" 앞에서 멈추고 선택지를 되찾는 것이다. Beck 이 든 예: 방금 쓴 코드를 쉽게 설명받기, 다른 구현 방법 물어보고 해 보기, 테스트와 fuzz, mutation, coverage, "네가 다루기 가장 어려운 파일" 을 물어 나누기.
+- 이미 futures 가 0 인 프로젝트를 맡으면 feature 하나에 futures 투자 둘로 간다. feature 는 계속 내야 신뢰가 쌓인다.
+- 도구를 만드는 사람에게 낸 과제: single-player mode 말고 처음부터 multiplayer mode (여러 사람, 여러 genie, 한 프로젝트) 를 생각하라.
+- playbook 이 사라졌고 아무도 모른다. 1986~2001 년처럼 공동체 안에서 작은 실험을 많이 하며 새 playbook 을 쓰는 시기다.
+
+## 정한 것 (2026-12-08)
+
+tk-octo 는 두 가지를 제공한다.
+
+- **microscopic** (task 하나): 지금 AI 는 feature 에만 all-in 한다. tk-octo 는 feature 뒤에 미래를 위한 작업 (tidy) 을 더해, 이번 작업이 미래에도 더 좋은 작업이 되게 한다. "음표 사이의 쉼" 을 흐름에 고정하는 일이다.
+- **macroscopic** (task 여럿): 여러 작업 가운데 다음에 어떤 작업을 할지 고르는 일을 돕는다.
+
+그래서 tk-octo 의 자리는 Claude Code 와 코딩 실력으로 겨루는 쪽이 아니다. feature 는 Claude Code 같은 genie 가 만들고, tk-octo 는 feature 사이의 쉼 (microscopic) 과 task 사이의 순서 (macroscopic) 를 맡는다.
+
+microscopic 의 흐름:
+
+```
+start_task → [feature 작업] → "다음 작업이 쉬워지도록 정리할까요?" → tidy: [tidy 작업] → complete_task
+                                                                  → skip:              → complete_task
+```
+
+- task 하나는 feature 와 tidy 두 단계로 이뤄진다. `complete_task` 는 feature 가 끝날 때가 아니라 task 전체가 끝날 때다.
+- feature 가 끝나면 tidy 를 할지 이번에는 건너뛸지 고른다. 기본은 하는 쪽이다. 이 선택에 답하는 것이 "feature 가 끝났다" 는 선언이 된다.
+- tidy 를 했거나 건너뛰기를 고르지 않았으면 `complete_task` 를 `deny` 한다. tidy 를 그냥 지나치고 끝내는 길은 없고, 건너뛰기는 늘 열려 있다.
+- 단계 이름은 `tidy` 다. Beck 의 *Tidy First?* 에서 왔고, `refactor` 보다 일상어이며 범위가 넓다. tk-octo 의 tidy 는 Beck 의 tidying (작은 구조 변경) 보다 넓어서 이해하기, 테스트, 문서까지 담는다. 식별자는 `tidy` 로 쓰고, 화면에는 일반 사용자도 알 수 있게 "다음 작업이 쉬워지도록 정리할까요? (tidy)" 처럼 풀어 쓴 질문을 낸다.
+
+tidy 단계에서 할 수 있는 일 (대화에서 나온 후보이고 아직 정하지 않았다):
+
+| 향하는 곳 | 하는 일 | 누가 |
+|---|---|---|
+| 이번 구현 | 방금 만든 것 이해하기 (설명받기, 다른 구현과 비교하기) | 사람 (struggle) |
+| 이번 구현 | 테스트 보강, fuzz, mutation, coverage, 이름 다듬기 | genie (toil) |
+| 다음 구현 | 다음 feature 가 덜 건드리게 구조 바꾸기 | 사람이 정하고 genie 가 한다 |
+| 다음 구현 | 배운 것과 결정을 spec 과 문서에 남겨 다음 agent 의 context 를 줄이기 | genie 가 초안을 쓰고 사람이 확인한다 |
+| 다음 구현 | 남은 일을 backlog 에 넣기 | genie |
+
 ## 정해야 할 것 (아직 정하지 않았다)
 
-- TUI 의 형태. CORE001 의 전체 방향에 "octo 기본 동작은 tui 로 claude, codex 와 같이" (`docs/intents/CORE001-setup-repo.md:33`) 가 있다. 기존 도구의 형태를 그대로 가져오겠다는 뜻이라 "그냥 받아서 사람이 맞춰 쓰지 말자" 와 부딪힌다. Beck 의 방향을 따르면 주의력 주기와 승인 대기열에서 출발해 다시 정한다.
-- tk-octo 의 자리. 코딩 실력으로 Claude Code 와 겨룰지, genie 와 사람 사이의 계약 (가치 → 원칙 → rule) 을 맡을지. 제안은 뒤쪽이다. CTO 실은 기능을 찍어내는 곳이 아니라 앞으로의 선택지를 지키는 곳이라 이름과도 맞는다.
-- futures 를 무엇으로 잴지.
+- 선택지의 이름. 제안은 `tidy` / `skip` 이다 (기본 `tidy`, Enter). `deny` 는 피한다. nano-onto 에서 `deny` 는 rule 이 action 을 막는다는 뜻이라 (`schema.py:31`), "사람이 건너뛰었다" 와 기록에서 섞인다. accept/deny 는 권한 요청처럼 보여 습관처럼 거절하게 된다. 식별자 제안: action `start_tidy`, `skip_tidy`, state `tidying`, `skipped`.
+- macroscopic 이 무엇을 보고 다음 작업을 고를지. 후보: feature 와 tidy 의 균형 (futures 가 바닥이면 feature 하나에 tidy 둘), backlog, 건너뛰기가 쌓인 정도.
+- futures 를 무엇으로 잴지. 첫 후보는 "최근 task 가운데 tidy 를 한 비율" 이다.
+- tidy 단계의 후보를 처음에는 고정 메뉴로 낼지 (LLM 없이), diff 를 읽고 낼지.
+- TUI 의 형태. CORE001 의 "octo 기본 동작은 tui 로 claude, codex 와 같이" (`docs/intents/CORE001-setup-repo.md:33`) 와 부딪히는 문제가 남아 있다. 위 구조라면 처음 필요한 화면은 feature 가 끝났을 때 뜨는 tidy 질문 (microscopic) 과 task 목록 (macroscopic) 이다.
+- tk-workflow (intent → plan → implement → verify → signoff) 에도 tidy 단계를 손으로 넣어 볼지. 제안은 verify 와 signoff 사이에 넣어 이 저장소의 다음 작업에서 먼저 해 보는 것이다. `tk-signoff` 가 이미 module spec 갱신과 backlog 정리를 하므로 그 부분과 겹친다.
 
 ## 다음 할 일 (제안)
 
-새 계획 없이, 잡아 둔 follow-up intent 를 Beck 의 관점으로 설계한다.
+새 계획 없이, 잡아 둔 follow-up intent 를 위 구조로 설계한다.
 
-1. `complete_task` (`docs/intents/ONTO001-ontology-setup.md:206`): "완료에는 증거가 필요하다" 와 `kind: feature | tidy` 를 넣는다. LLM 없이 해 볼 수 있는 가장 싼 실험이다.
-2. agent loop (`docs/intents/ONTO001-ontology-setup.md:208`): `agent` role 과 승인 rule 을 struggle, toil mode 에 따라 권한이 달라지게 설계한다.
-3. TUI: 형태를 주의력 주기에서 출발해 정한다.
-
-대화 끝에 제안했지만 답을 받지 않은 것: 1번을 tk-intent 로 시작할 수 있게 준비하기, 또는 이 검토를 공유용 페이지로 정리하기. tk-intent 는 template 만 만들고 초안은 사람이 쓴다.
+1. microscopic, `complete_task` (`docs/intents/ONTO001-ontology-setup.md:206`): feature → tidy → `complete_task` 의 state 와 rule (tidy 를 했거나 건너뛰기를 골라야 끝낼 수 있다) 을 넣는다. "완료에는 증거가 필요하다" 도 함께 검토한다. LLM 없이 해 볼 수 있는 가장 싼 실험이다.
+2. trigger 장치 (`docs/intents/ONTO001-ontology-setup.md:207`): feature 가 끝났을 때 tidy 질문을 내는 일이 첫 쓰임이 될 수 있다.
+3. agent loop (`docs/intents/ONTO001-ontology-setup.md:208`): tidy 후보를 diff 에서 내고, `agent` role 의 권한을 struggle 과 toil 에 따라 다르게 한다.
+4. macroscopic: 여러 task 를 보고 다음 작업을 고르는 기능. 1~3 의 기록이 쌓인 뒤에 설계한다.
