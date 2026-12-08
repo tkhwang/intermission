@@ -128,6 +128,30 @@ start_task → [feature 작업] → "다음 작업이 쉬워지도록 정리할�
 - tidy 를 했거나 건너뛰기를 고르지 않았으면 `complete_task` 를 `deny` 한다. tidy 를 그냥 지나치고 끝내는 길은 없고, 건너뛰기는 늘 열려 있다.
 - 단계 이름은 `tidy` 다. Beck 의 *Tidy First?* 에서 왔고, `refactor` 보다 일상어이며 범위가 넓다. tk-octo 의 tidy 는 Beck 의 tidying (작은 구조 변경) 보다 넓어서 이해하기, 테스트, 문서까지 담는다. 식별자는 `tidy` 로 쓰고, 화면에는 일반 사용자도 알 수 있게 "다음 작업이 쉬워지도록 정리할까요? (tidy)" 처럼 풀어 쓴 질문을 낸다.
 
+이름 (branding):
+
+- 이름은 `intermission` 으로 한다. 한 막 (feature) 이 끝나면 바로 다음 막으로 넘어가지 않고, 막간에 다음 막을 위해 무대를 정비한다 (tidy). 지금 AI 처럼 쉬지 않고 바로 다음 악장으로 넘어가는 것은 음악 용어로 `attacca` 다.
+- 거친 후보: Beck 의 말 그대로 ("Features with Futures", forest) 는 Beck 의 제품으로 오해받고 검색이 어려워 뺐다. 그 밖에 intermezzo (사이 연주에 가깝다), entr'acte, caesura, retune 등을 보았다.
+- 확인한 것 (2026-12-08): PyPI 에 `intermission`, `tk-intermission` 은 비어 있다. GitHub 에는 `basecamp/intermission` (무중단 점검 도구) 과 `jarrodwatts/intermission` ("Claude 가 일하는 동안 Doom 을 하는" Claude Code plugin) 이 있다. 뒤쪽은 같은 분야에서 뜻이 반대라 헷갈릴 수 있다.
+- task 안의 단계 이름은 `tidy` 로 둔다. 이름은 철학을, 단계 이름은 사용자가 하는 일을 말한다.
+
+git worktree 관리:
+
+- task 하나를 worktree 하나로 둔다. `start_task` 가 task 의 worktree 와 branch 를 만들고, `complete_task` 뒤에 정리할지 묻는다. macroscopic 의 task 목록은 worktree 목록과 맞물린다.
+- tk-octo 의 setup 에서 worktree 를 무엇으로 관리할지 고른다: `git` 또는 `workbranch`. 기본은 `git` 이다. `workbranch` 가 PATH 에 있고 저장소가 workbranch 프로젝트 안에 있으면 `workbranch` 를 먼저 추천한다.
+- tk-octo 는 workbranch 없이 모든 기능을 쓸 수 있어야 한다. 꼭 필요한 동작 (만들기, 경로, 목록, 정리) 은 둘 다에 대응시킨다.
+
+  | 동작 | git | workbranch |
+  |---|---|---|
+  | 만들기 | `git worktree add -b <branch> <path> <base>` | `workbranch add <task> --from <ref>` |
+  | 경로 | `git worktree list --porcelain` | `workbranch path <task>` |
+  | 목록 | `git worktree list --porcelain` | `workbranch list --json` |
+  | 정리 | `git worktree remove <path>`, `git branch -d <branch>` | `workbranch remove <task>` |
+
+- `workbranch` 를 고른 경우에는 필요하면 workbranch 의 기능을 더 써도 된다. 예: task 를 시작하기 전 `workbranch refresh <task>` 로 base 를 맞추기, 공유 git stash 대신 `workbranch stash`, macroscopic 에서 `workbranch status` 로 task 마다 diff 와 dirty 상태 보기, 끝난 task 를 `workbranch prune` 으로 정리하기. 이런 기능은 `git` 을 고른 사용자에게 없어도 되는 덤으로 둔다.
+- base 에 합치거나 원격에 올리는 일 (`workbranch land`, `finalize`, `push`, git 의 merge 와 push) 은 tk-octo 가 스스로 하지 않고 사람의 허락을 받는다.
+- worktree 는 엔진이 아니라 tk-octo 층이 만든다. nano-onto 의 action 은 DB 만 바꾸므로, action 이 rule 을 통과해 기록된 뒤 tk-octo 가 worktree 명령을 실행한다.
+
 tidy 단계에서 할 수 있는 일 (대화에서 나온 후보이고 아직 정하지 않았다):
 
 | 향하는 곳 | 하는 일 | 누가 |
@@ -145,6 +169,10 @@ tidy 단계에서 할 수 있는 일 (대화에서 나온 후보이고 아직 �
 - futures 를 무엇으로 잴지. 첫 후보는 "최근 task 가운데 tidy 를 한 비율" 이다.
 - tidy 단계의 후보를 처음에는 고정 메뉴로 낼지 (LLM 없이), diff 를 읽고 낼지.
 - TUI 의 형태. CORE001 의 "octo 기본 동작은 tui 로 claude, codex 와 같이" (`docs/intents/CORE001-setup-repo.md:33`) 와 부딪히는 문제가 남아 있다. 위 구조라면 처음 필요한 화면은 feature 가 끝났을 때 뜨는 tidy 질문 (microscopic) 과 task 목록 (macroscopic) 이다.
+- `intermission` 을 어디까지 쓸지. 제품 이름으로 바꿀지 (저장소, 패키지 `tk_octo`, 명령 `tk-octo`, 문서), 이름은 `tk-octo` 로 두고 개념과 tagline 으로만 쓸지. 바꾼다면 `jarrodwatts/intermission` 과 구분되게 `tk-intermission` 을 검토한다.
+- `git` 을 골랐을 때 worktree 를 둘 경로 규칙. 후보는 저장소 옆 `../<repo>-<task>/` 와 저장소 안 `.worktrees/<task>/` (gitignore) 다. 제안은 앞쪽이다. 저장소 안에 두면 검색과 테스트 도구가 worktree 까지 훑는다.
+- tk-octo 설정 파일의 위치 (`pyproject.toml` 의 `[tool.tk-octo]`, `.tk-octo/config.toml` 등). "`tk-octo` 명령에 ontology 연결" follow-up 에서 DB 위치와 함께 정한다.
+- `start_task` 는 기록됐는데 worktree 만들기가 실패했을 때 task 를 어떻게 되돌릴지.
 - tk-workflow (intent → plan → implement → verify → signoff) 에도 tidy 단계를 손으로 넣어 볼지. 제안은 verify 와 signoff 사이에 넣어 이 저장소의 다음 작업에서 먼저 해 보는 것이다. `tk-signoff` 가 이미 module spec 갱신과 backlog 정리를 하므로 그 부분과 겹친다.
 
 ## 다음 할 일 (제안)
