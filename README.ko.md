@@ -6,6 +6,58 @@ OCTO 는 Office of the CTO 의 줄임말입니다. 소프트웨어 개발자를 
 
 > 초기 단계입니다. 지금은 입력한 줄을 그대로 다시 보여 주는 것만 합니다. 작업하면서 내용을 더합니다.
 
+## Features with futures
+
+tk-octo 는 Kent Beck 의 두 발표에서 출발합니다.
+
+- QCon San Francisco 2026, "Features with Futures" ([InfoQ 정리](https://www.infoq.com/news/2026/12/qcon-sf-kent-beck-features/))
+- Craft Conference 2026, "Forest & Desert & Genie" ([영상](https://www.youtube.com/watch?v=amQnub3sHIQ))
+
+발표의 요점은 이렇습니다.
+
+- 프로젝트의 가치는 feature 와 futures 를 더한 것입니다. feature 는 소프트웨어가 오늘 하는 일이고, futures 는 다음에 할 수 있는 모든 것, 곧 열려 있는 선택지입니다.
+- feature 를 하나 만들 때마다 futures 가 조금씩 줄어듭니다. AI 코딩 agent (Beck 은 "genie" 라고 부릅니다) 는 feature 를 연달아 만들 뿐 futures 는 신경 쓰지 않습니다. 예전에 한 팀이 몇 년 걸려 이르던 꼼짝 못 하는 상태에, 이제는 한 사람이 몇 시간 만에 이릅니다.
+- Beck 의 대안은 첼리스트 Pablo Casals 의 말 "나는 음표 사이에서 쉰다" 에서 옵니다. feature 하나를 마칠 때마다 잠깐 멈추고, 그 feature 가 줄인 선택지를 되찾습니다. 만든 것을 이해하고, 테스트를 더하고, 다음 feature 가 파일 다섯 개가 아니라 하나만 건드리도록 구조를 바꿉니다. 이 둘을 충분히 빨리 오가면 feature 와 futures 가 함께 늘어납니다.
+- 물어야 할 것은 사람이 genie 에 어떻게 맞추느냐가 아니라, genie 가 사람의 필요에 어떻게 맞추느냐입니다.
+
+## tk-octo 가 더하는 것
+
+지금의 AI 코딩 도구는 feature 에 all-in 합니다. tk-octo 는 그 도구들보다 코드를 잘 쓰려고 하지 않습니다. 그 도구들 곁에서 두 가지를 돕습니다.
+
+- **microscopic (task 하나)**: feature 가 끝나면 task 를 닫기 전에 tidy 를 할지 묻습니다. tidy 는 이번 변경과 다음 변경을 쉽게 만드는 일입니다. 기본은 tidy 를 하는 쪽입니다. 건너뛸 수는 있지만, 고르지 않고 지나갈 수는 없습니다.
+- **macroscopic (task 여럿)**: 여러 task 가운데 다음에 무엇을 할지 고르는 일을 돕습니다. 예를 들어 feature 와 tidy 의 균형, 앞선 task 에서 남은 일을 봅니다.
+
+```text
+  task list <.........................    macroscopic: task 여럿
+     :                               :
+     v                               :
+  pick next task                     :    octo 가 다음 task 고르기를 돕는다
+     :                               :
+ +---:-------------------------+     :
+ |   v                         |     :    microscopic: task 하나
+ |  start_task                 |     :
+ |   |                         |     :
+ |   v                         |     :
+ |  feature                    |     :    genie 가 만든다
+ |   |                         |     :
+ |   v                         |     :
+ |  tidy? ----- skip -----+    |     :    "다음 작업이 쉬워지도록 정리할까요?"
+ |   | tidy (default)     |    |     :
+ |   v                    |    |     :
+ |  tidy                  |    |     :    이해 · 테스트 · 구조 · 문서
+ |   |                    |    |     :
+ |   v                    |    |     :
+ |  complete_task <-------+    |     :
+ |   |                         |     :
+ +---:-------------------------+     :
+     :                               :
+     '.......... record .............'    기록: feature 와 tidy 의 균형, 남은 일
+```
+
+tidy 라는 이름은 Beck 의 책 *Tidy First?* 에서 왔습니다. 다만 tk-octo 의 tidy 는 Beck 의 tidying (작은 구조 변경) 보다 넓어서, 방금 만든 코드를 이해하는 일, 테스트, 구조, 배운 것을 문서에 남기는 일까지 담습니다.
+
+> 이 절은 계획입니다. 지금 ontology 에는 `start_task` 만 있고, tidy 단계와 다음 task 고르기는 아직 만들지 않았습니다.
+
 ## 준비물
 
 - [uv](https://docs.astral.sh/uv/). Python 3.13 이 없으면 uv 가 내려받습니다.

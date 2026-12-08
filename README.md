@@ -6,6 +6,58 @@ Office of the CTO: an agent for software developers.
 
 > Early stage. For now `tk-octo` only prints back what you type. More is added as the work goes on.
 
+## Features with futures
+
+tk-octo starts from two talks by Kent Beck:
+
+- QCon San Francisco 2026, "Features with Futures" ([InfoQ summary](https://www.infoq.com/news/2026/12/qcon-sf-kent-beck-features/))
+- Craft Conference 2026, "Forest & Desert & Genie" ([video](https://www.youtube.com/watch?v=amQnub3sHIQ))
+
+The main points:
+
+- A project's value is its features plus its futures. Features are what the software does today. Futures are everything you could do next: the options that are still open.
+- Every feature uses up some futures. AI coding agents (Beck calls them "the genie") build one feature after another and do not care about futures. A stuck codebase that once took a team years to reach, one person can now reach in hours.
+- Beck's alternative comes from the cellist Pablo Casals: "I rest between the notes." Each time a feature is done, stop for a moment and win back the options it used up. Understand what was built, add tests, and change the structure so the next feature touches one file instead of five. Switch between the two quickly enough, and features and futures grow together.
+- The question is not how people adapt to the genie, but how the genie adapts to what people need.
+
+## What tk-octo adds
+
+Today's AI coding tools go all-in on features. tk-octo does not try to write code better than they do. It works alongside them and helps in two ways.
+
+- **Microscopic (one task)**: when a feature is done, tk-octo asks whether to tidy before the task is closed. Tidying is work that makes this change and the next ones easier. Tidying is the default. You can skip it, but you cannot pass it without choosing.
+- **Macroscopic (many tasks)**: tk-octo helps choose which task to do next. For example, it looks at the balance of features and tidying, and at work left over from earlier tasks.
+
+```text
+  task list <.........................    macroscopic: many tasks
+     :                               :
+     v                               :
+  pick next task                     :    octo helps choose the next task
+     :                               :
+ +---:-------------------------+     :
+ |   v                         |     :    microscopic: one task
+ |  start_task                 |     :
+ |   |                         |     :
+ |   v                         |     :
+ |  feature                    |     :    the genie builds it
+ |   |                         |     :
+ |   v                         |     :
+ |  tidy? ----- skip -----+    |     :    "Tidy up so the next change is easier?"
+ |   | tidy (default)     |    |     :
+ |   v                    |    |     :
+ |  tidy                  |    |     :    understand, test, restructure, document
+ |   |                    |    |     :
+ |   v                    |    |     :
+ |  complete_task <-------+    |     :
+ |   |                         |     :
+ +---:-------------------------+     :
+     :                               :
+     '.......... record .............'    record: feature/tidy balance, leftover work
+```
+
+The name tidy comes from Beck's book *Tidy First?*. Tidying in tk-octo is wider than Beck's tidyings, which are small structure changes. It also covers understanding the code just written, tests, structure, and writing down what was learned.
+
+> This section is the plan. The ontology has only `start_task` so far. The tidy step and choosing the next task are not built yet.
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/). It downloads Python 3.13 if you do not have it.
