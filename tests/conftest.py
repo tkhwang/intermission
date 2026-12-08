@@ -1,6 +1,6 @@
-"""Fixtures shared by the tests: a sandbox to run tk-octo in.
+"""Fixtures shared by the tests: a sandbox to run intermission in.
 
-tk-octo starts outside commands and keeps a database and a settings file under
+intermission starts outside commands and keeps a database and a settings file under
 the home folder. A test must reach neither the real commands nor the developer's
 own database or settings.
 """
@@ -120,7 +120,7 @@ def _launcher(command: Path) -> str:
 class Sandbox:
     """A home, a database path, a settings path and a ``PATH`` of one test.
 
-    ``PATH`` is a single folder, so the only commands tk-octo can find are the
+    ``PATH`` is a single folder, so the only commands intermission can find are the
     fake ones the test installs there.
     """
 
@@ -129,14 +129,14 @@ class Sandbox:
         self.root = root
         self.commands = root / "bin"
         self.home = root / "home"
-        self.database = root / "data" / "octo.db"
+        self.database = root / "data" / "intermission.db"
         self.config = root / "data" / "config.toml"
         self.commands.mkdir(parents=True)
         self.home.mkdir()
 
     @property
     def env(self) -> dict[str, str]:
-        """The whole environment of a tk-octo that runs in this sandbox.
+        """The whole environment of a intermission that runs in this sandbox.
 
         It has no ``NANO_ONTO_*`` setting and no sign of a Herdr terminal.
         """
@@ -144,8 +144,8 @@ class Sandbox:
             "PATH": str(self.commands),
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.root / "xdg"),
-            "TK_OCTO_DB": str(self.database),
-            "TK_OCTO_CONFIG": str(self.config),
+            "INTERMISSION_DB": str(self.database),
+            "INTERMISSION_CONFIG": str(self.config),
             # git reads no settings of the computer, only those of the sandbox.
             "GIT_CONFIG_NOSYSTEM": "1",
         }
@@ -272,11 +272,11 @@ class Sandbox:
 def own_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Give every test a settings file of its own, which does not exist yet.
 
-    A tk-octo the test runs with the environment of the tests reads it, not the
+    A intermission the test runs with the environment of the tests reads it, not the
     settings of the developer.
     """
     path = tmp_path / "own-settings" / "config.toml"
-    monkeypatch.setenv("TK_OCTO_CONFIG", str(path))
+    monkeypatch.setenv("INTERMISSION_CONFIG", str(path))
     return path
 
 

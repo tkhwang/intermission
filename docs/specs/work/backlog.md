@@ -1,6 +1,6 @@
 # backlog: 나중에 할 일
 
-project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff 된 intent 가 남긴 일과 일하다 알게 된 일이다. `/start-task` 의 `Get suggestions` 는 이 파일을 가장 먼저 근거로 삼는다 (`docs/specs/work/start-task.md` 의 제안받기). 쓰는 쪽은 tk-workflow skill (`tk-signoff`, `tk-intent`) 과 사람이고, 그 규칙의 원본은 tk-workflow skill 의 Backlog 절이다. 이 명세는 tk-octo 가 기대는 계약을 적는다. 둘이 어긋나면 함께 고친다.
+project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff 된 intent 가 남긴 일과 일하다 알게 된 일이다. `/start-task` 의 `Get suggestions` 는 이 파일을 가장 먼저 근거로 삼는다 (`docs/specs/work/start-task.md` 의 제안받기). 쓰는 쪽은 tk-workflow skill (`tk-signoff`, `tk-intent`) 과 사람이고, 그 규칙의 원본은 tk-workflow skill 의 Backlog 절이다. 이 명세는 intermission 이 기대는 계약을 적는다. 둘이 어긋나면 함께 고친다.
 
 ## 위치
 
@@ -8,7 +8,7 @@ project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff
 - config 가 없거나 그 줄이 없으면 `docs/backlog.md` (docs home 기준) 다.
 - 파일이 없으면 backlog 가 비어 있다. 공백뿐인 파일도 그렇다.
 - 경로는 repo 안이어야 한다. 절대 경로, repo 밖으로 나가는 `..`, repo 밖을 가리키는 link 는 쓸 수 없다.
-- tk-octo 자신의 backlog 는 `docs/backlog.md` 다.
+- intermission 자신의 backlog 는 `docs/backlog.md` 다.
 
 ## 모양
 
@@ -37,8 +37,8 @@ project 마다 파일 하나가 task 를 넘어 남은 일을 담는다: signoff
 - 사람은 언제든 줄을 더하고, 고치고, 순서를 바꾸고, 지운다.
 - backlog 는 저장소의 평범한 문서다. 바뀐 내용은 signoff 뒤 사람의 commit 에 함께 들어간다. DB 에는 저장하지 않는다.
 
-## tk-octo 가 읽는 방식
+## intermission 이 읽는 방식
 
 - `Get suggestions` 는 project 의 repo 마다 위 위치의 파일을 읽어 agent 의 prompt 맨 앞에 넣는다. 32 KiB 를 넘으면 그 안의 마지막 줄 끝까지만 넣고, 잘렸으니 나머지는 파일에서 읽으라고 적는다.
 - 쓸 수 없는 backlog (repo 밖, 폴더, 읽을 수 없음, UTF-8 아님, NUL 문자가 있음) 는 빼고 이유 한 줄을 보인 뒤 제안을 이어 간다.
-- tk-octo 는 backlog 를 읽기만 한다. 고르기와 시작은 backlog 를 바꾸지 않는다.
+- intermission 은 backlog 를 읽기만 한다. 고르기와 시작은 backlog 를 바꾸지 않는다.

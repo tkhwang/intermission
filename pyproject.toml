@@ -1,10 +1,10 @@
 [project]
-name = "tk-octo"
+name = "intermission"
 version = "0.1.0"
-description = "Office of the CTO: an agent for software developers."
+description = "Features with futures, for the forest: an intermission after each feature. Inspired by Kent Beck."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE", "src/tk_octo/_vendor/nano_onto.LICENSE"]
+license-files = ["LICENSE", "src/intermission/_vendor/nano_onto.LICENSE"]
 authors = [
     { name = "tkhwang", email = "tkhwang@gmail.com" }
 ]
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-tk-octo = "tk_octo.cli:main"
+intermission = "intermission.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
@@ -36,11 +36,11 @@ testpaths = ["tests"]
 [tool.ruff]
 # Vendored third-party code keeps its upstream style. force-exclude applies the
 # exclusion to files passed on the command line as well.
-extend-exclude = ["src/tk_octo/_vendor"]
+extend-exclude = ["src/intermission/_vendor"]
 force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "UP", "B", "SIM", "I"]
 
 [tool.ty.src]
-exclude = ["src/tk_octo/_vendor"]
+exclude = ["src/intermission/_vendor"]

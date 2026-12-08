@@ -1,6 +1,6 @@
-"""Tests for the tk-octo command.
+"""Tests for the intermission command.
 
-Each test runs the installed ``tk-octo`` entry point as a real process, the way a
+Each test runs the installed ``intermission`` entry point as a real process, the way a
 user would. They rely on POSIX signals and pseudo-terminals. The one exception
 calls the message window itself: it interrupts a command between two steps,
 where a real Ctrl+C cannot be aimed.
@@ -22,9 +22,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-import tk_octo
-from tk_octo import cli
-from tk_octo.work.flow import Teller, Tone
+import intermission
+from intermission import cli
+from intermission.work.flow import Teller, Tone
 
 if TYPE_CHECKING:
     from tests.conftest import Sandbox
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 PROJECT = tomllib.loads(
     (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
 )["project"]
-COMMAND = Path(sys.executable).parent / "tk-octo"
+COMMAND = Path(sys.executable).parent / "intermission"
 PROMPT = "> "
 TIMEOUT = 10
 # The help line under the input box: the box has been drawn.
@@ -42,7 +42,7 @@ HELP_LINE = b"/ for commands"
 def run(
     *args: str, stdin: str = "", env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run tk-octo with the given arguments and text on its standard input."""
+    """Run intermission with the given arguments and text on its standard input."""
     return subprocess.run(
         [COMMAND, *args],
         input=stdin,
@@ -55,9 +55,9 @@ def run(
 
 
 def answers(stdout: str) -> list[str]:
-    """Split what tk-octo printed into what it printed after each prompt.
+    """Split what intermission printed into what it printed after each prompt.
 
-    When the input ends tk-octo is waiting at one more prompt, and it moves to a
+    When the input ends intermission is waiting at one more prompt, and it moves to a
     new line before exiting: the last item is that newline.
     """
     before, *after = stdout.split(PROMPT)
@@ -120,26 +120,25 @@ def read_to_end(fd: int) -> bytes:
 def test_version_prints_one_line() -> None:
     result = run("--version")
 
-    assert result.stdout == f"tk-octo {PROJECT['version']}\n"
+    assert result.stdout == f"intermission {PROJECT['version']}\n"
     assert result.stderr == ""
     assert result.returncode == 0
 
 
 def test_version_has_a_single_source() -> None:
-    assert tk_octo.__version__ == PROJECT["version"]
-    assert importlib.metadata.version("tk-octo") == PROJECT["version"]
+    assert intermission.__version__ == PROJECT["version"]
+    assert importlib.metadata.version("intermission") == PROJECT["version"]
 
 
-def test_tk_octo_is_the_only_command() -> None:
-    assert set(PROJECT["scripts"]) == {"tk-octo"}
-    assert not COMMAND.with_name("octo").exists()
+def test_intermission_is_the_only_command() -> None:
+    assert set(PROJECT["scripts"]) == {"intermission"}
 
 
 def test_unknown_argument_is_rejected() -> None:
     result = run("--no-such-option")
 
     assert result.stdout == ""
-    assert "usage: tk-octo" in result.stderr
+    assert "usage: intermission" in result.stderr
     assert "--no-such-option" in result.stderr
     assert result.returncode == 2
 
@@ -198,7 +197,7 @@ def test_help_says_what_settings_does_on_one_line() -> None:
 
 SETTINGS_MENU = "[*] Settings:\n  1) Answer language: {}\nChoose [1]: "
 LANGUAGE_MENU = "[*] Answer language:\n  1) English{}\n  2) 한국어{}\nChoose [1-2]: "
-SAVED = "# tk-octo settings. /settings in tk-octo rewrites this file.\n"
+SAVED = "# intermission settings. /settings in intermission rewrites this file.\n"
 
 
 @pytest.mark.parametrize("message", ["/settings", "/settings ko"])
@@ -287,7 +286,8 @@ def test_settings_that_cannot_be_saved_say_why(sandbox: "Sandbox") -> None:
     config = blocked / "config.toml"
 
     result = run(
-        stdin="/settings\n1\n2\n", env={**sandbox.env, "TK_OCTO_CONFIG": str(config)}
+        stdin="/settings\n1\n2\n",
+        env={**sandbox.env, "INTERMISSION_CONFIG": str(config)},
     )
 
     assert result.stdout.endswith(
@@ -545,7 +545,7 @@ def test_piped_input_keeps_the_screen_library_unloaded() -> None:
     """With input from a pipe, the window reads lines and never draws a screen."""
     script = (
         "import sys\n"
-        "from tk_octo import cli\n"
+        "from intermission import cli\n"
         "cli.main([])\n"
         "print('prompt_toolkit' in sys.modules, file=sys.stderr)\n"
     )
@@ -609,13 +609,13 @@ def test_lines_mark_each_message_with_its_tone_without_colour(
     terminal = cli.Terminal()
 
     terminal.tell(Tone.INFO, "Creating feat/a with workbranch...")
-    terminal.tell(Tone.GOOD, "Started Task tk-octo:feat/a.")
+    terminal.tell(Tone.GOOD, "Started Task intermission:feat/a.")
     terminal.tell(Tone.BAD, "Cancelled.")
 
     assert isinstance(terminal, Teller)
     assert capsys.readouterr().out == (
         "[*] Creating feat/a with workbranch...\n"
-        "[+] Started Task tk-octo:feat/a.\n"
+        "[+] Started Task intermission:feat/a.\n"
         "[-] Cancelled.\n"
     )
 

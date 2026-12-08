@@ -4,7 +4,7 @@ ontology 는 무엇이 있고(object) 무엇을 할 수 있는지(action), 누�
 
 ## 정의 파일
 
-- 정의는 `src/tk_octo/ontology/ontology.yaml` 파일 하나다. 이름은 `octo`, 버전은 `0.3.0` 이다.
+- 정의는 `src/intermission/ontology/ontology.yaml` 파일 하나다. 이름은 `intermission`, 버전은 `0.3.0` 이다.
 - 엔진이 이 파일을 읽어 그대로 실행한다. object 나 action 을 python class 나 함수로 따로 만들지 않는다.
 - 이름의 뜻은 정의의 `label` 과 `description` 이 원본이고 영어로 쓴다 (원칙 1). 엔진이 이 글을 agent 가 읽는 설명으로 그대로 내보낸다.
 - 아래의 한국어 풀이는 설명이다. 정의와 다르면 정의가 맞다.
@@ -24,7 +24,7 @@ project 의 branch 하나에서 coding agent 로 하는 일이다. owner 한 사
 
 | property | type | 필수 | 풀이 |
 |---|---|---|---|
-| `task_id` | string | 예 | project 와 branch 를 `:` 로 이은 것 (`tk-octo:feat/login`). 엔진이 `start_task` 의 parameter 로 만든다 |
+| `task_id` | string | 예 | project 와 branch 를 `:` 로 이은 것 (`intermission:feat/login`). 엔진이 `start_task` 의 parameter 로 만든다 |
 | `project` | string | 예 | task 가 속한 workbranch project |
 | `branch` | string | 예 | task 를 하는 git branch |
 | `agent` | string | 예 | 일하는 coding agent. `claude`, `codex`, `grok` 가운데 하나 |
@@ -78,7 +78,7 @@ started 인 task 하나를 끝낸다. task 의 owner 만 끝낼 수 있고, 끝�
 
 ## 코드에서 쓰기
 
-octo 코드는 `tk_octo.ontology` 로만 엔진을 쓴다.
+intermission 코드는 `intermission.ontology` 로만 엔진을 쓴다.
 
 | 이름 | 하는 일 |
 |---|---|
@@ -87,14 +87,14 @@ octo 코드는 `tk_octo.ontology` 로만 엔진을 쓴다.
 | `Actor`, `Engine`, `Ontology`, `ActionResult`, `VersionError` | 엔진의 타입을 그대로 내보낸 것 |
 
 ```python
-from tk_octo.ontology import Actor, open_engine
+from intermission.ontology import Actor, open_engine
 
-engine = open_engine("octo.db")
+engine = open_engine("intermission.db")
 owner = Actor("tk", "owner")
 result = engine.execute(
     "start_task",
     {
-        "project": "tk-octo",
+        "project": "intermission",
         "branch": "feat/login",
         "agent": "claude",
         "title": "로그인",
@@ -103,26 +103,26 @@ result = engine.execute(
 )
 
 result.status  # "executed"
-result.created["task"]  # "tk-octo:feat/login"
+result.created["task"]  # "intermission:feat/login"
 engine.query("Task")
-# [{"task_id": "tk-octo:feat/login", "project": "tk-octo",
+# [{"task_id": "intermission:feat/login", "project": "intermission",
 #   "branch": "feat/login", "agent": "claude", "title": "로그인",
 #   "status": "started", "owner": "tk"}]
-engine.execute("complete_task", {"task": "tk-octo:feat/login"}, owner).status
+engine.execute("complete_task", {"task": "intermission:feat/login"}, owner).status
 # "executed"
 engine.store.close()
 ```
 
 - 예시의 결과는 새로 만든 DB 에서 처음 실행했을 때의 값이다. 이미 `Task` 가 있는 DB 에서는 조회 결과에 앞선 `Task` 도 나온다.
 - object 는 python 객체가 아니라 dict 로 돌아오고, action 은 이름 문자열로 실행한다.
-- `tk-octo` 의 `/start-task` 가 `start_task` 로 Task 를 기록하고 (`docs/specs/work/start-task.md`), `/complete-task` 가 `complete_task` 로 끝낸다 (`docs/specs/work/complete-task.md`). WORK 에서 ontology 를 쓰는 코드는 `src/tk_octo/work/tasks.py` 하나다.
+- `intermission` 의 `/start-task` 가 `start_task` 로 Task 를 기록하고 (`docs/specs/work/start-task.md`), `/complete-task` 가 `complete_task` 로 끝낸다 (`docs/specs/work/complete-task.md`). WORK 에서 ontology 를 쓰는 코드는 `src/intermission/work/tasks.py` 하나다.
 
 ## 데이터
 
 - 정의(`ontology.yaml`)와 데이터는 따로다. object 와 실행 기록은 엔진이 SQLite 파일 하나에 저장한다.
 - 엔진이 table 을 스스로 만든다. migration 파일은 없다.
-- `tk-octo` 의 DB 는 사용자당 하나다 (`docs/specs/work/start-task.md` 의 DB 절). 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
-- 엔진은 DB 경로의 모양으로 backend 를 고른다. 보통의 파일 경로는 SQLite 이고, `*.duckdb` 나 `postgresql://` 주소 같은 경로는 다른 backend 로 간다. `open_engine` 은 이 선택을 바꾸지 않는다. tk-octo 가 확인한 것은 SQLite 파일뿐이다.
+- `intermission` 의 DB 는 사용자당 하나다 (`docs/specs/work/start-task.md` 의 DB 절). 테스트는 임시 폴더에 만들고 지운다. 저장소에는 DB 파일을 두지 않는다.
+- 엔진은 DB 경로의 모양으로 backend 를 고른다. 보통의 파일 경로는 SQLite 이고, `*.duckdb` 나 `postgresql://` 주소 같은 경로는 다른 backend 로 간다. `open_engine` 은 이 선택을 바꾸지 않는다. intermission 이 확인한 것은 SQLite 파일뿐이다.
 - 엔진은 환경 변수 `NANO_ONTO_GRAPH` 를 보고 DB 옆에 graph 사본(LadybugDB)을 두려 한다. `open_engine` 은 graph 경로를 비워 넘기므로, 이 변수가 있어도 graph 사본을 두지 않고 SQLite 파일 하나만 쓴다.
 
 ## 명령줄로 실행하기
@@ -130,14 +130,14 @@ engine.store.close()
 엔진의 명령줄 모듈로 정의를 직접 실행해 볼 수 있다. 실행 명령으로 등록되어 있지는 않다.
 
 ```sh
-export NANO_ONTO_SCHEMA=src/tk_octo/ontology/ontology.yaml
-export NANO_ONTO_DB=/tmp/octo.db
+export NANO_ONTO_SCHEMA=src/intermission/ontology/ontology.yaml
+export NANO_ONTO_DB=/tmp/intermission.db
 
-uv run python -m tk_octo._vendor.nano_onto.cli validate
-uv run python -m tk_octo._vendor.nano_onto.cli init
-uv run python -m tk_octo._vendor.nano_onto.cli run start_task -p project=demo -p branch=feat/readme -p agent=claude -p "title=Read the nano-onto source" --actor me --role owner
-uv run python -m tk_octo._vendor.nano_onto.cli query Task
-uv run python -m tk_octo._vendor.nano_onto.cli audit
+uv run python -m intermission._vendor.nano_onto.cli validate
+uv run python -m intermission._vendor.nano_onto.cli init
+uv run python -m intermission._vendor.nano_onto.cli run start_task -p project=demo -p branch=feat/readme -p agent=claude -p "title=Read the nano-onto source" --actor me --role owner
+uv run python -m intermission._vendor.nano_onto.cli query Task
+uv run python -m intermission._vendor.nano_onto.cli audit
 ```
 
 - 명령은 bash, zsh 같은 POSIX shell 기준이다.
@@ -153,13 +153,13 @@ uv run python -m tk_octo._vendor.nano_onto.cli audit
 - 이미 있는 DB 를 고친 정의에 맞추는 것은 엔진의 `migrate` 명령이다. 정의와 DB 는 위와 같은 환경 변수나 옵션으로 준다.
 
   ```sh
-  uv run python -m tk_octo._vendor.nano_onto.cli migrate --dry-run
-  uv run python -m tk_octo._vendor.nano_onto.cli migrate
+  uv run python -m intermission._vendor.nano_onto.cli migrate --dry-run
+  uv run python -m intermission._vendor.nano_onto.cli migrate
   ```
 
 - `--dry-run` 을 붙이면 달라진 곳만 보여 주고 적용하지 않는다. 적용하면 DB 가 고친 정의를 따르고, 고치기 전의 정의는 그 DB 에서 거절된다.
 - `label` 이나 `description` 만 고친 경우에는 있던 object 가 그대로 남는다.
-- `0.2.0` (상태 `open`) 에서 `0.3.0` (상태 `started`, `completed`) 으로는 옮기지 않는다. 있던 값 `open` 이 새 enum 에 없어 `migrate` 가 멈추고, tk-octo 도 옮기는 장치를 두지 않는다. `0.2.0` 의 DB 는 지우거나 `TK_OCTO_DB` 로 다른 경로를 주어 새로 시작한다 (`docs/specs/work/start-task.md` 의 DB 절).
+- `0.2.0` (상태 `open`) 에서 `0.3.0` (상태 `started`, `completed`) 으로는 옮기지 않는다. 있던 값 `open` 이 새 enum 에 없어 `migrate` 가 멈추고, intermission 도 옮기는 장치를 두지 않는다. `0.2.0` 의 DB 는 지우거나 `INTERMISSION_DB` 로 다른 경로를 주어 새로 시작한다 (`docs/specs/work/start-task.md` 의 DB 절).
 
 ## 테스트
 

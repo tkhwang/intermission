@@ -16,10 +16,10 @@ from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 
-from tk_octo import cli, tui
-from tk_octo.tui import PROMPT, Entry, Screen, choice_title, coloured, matches
-from tk_octo.work import Cancelled
-from tk_octo.work.flow import Chooser, Teller, Tone
+from intermission import cli, tui
+from intermission.tui import PROMPT, Entry, Screen, choice_title, coloured, matches
+from intermission.work import Cancelled
+from intermission.work.flow import Chooser, Teller, Tone
 
 UP = "\x1b[A"
 DOWN = "\x1b[B"
@@ -32,7 +32,7 @@ ESC = "\x1b"
 CTRL_N = "\x0e"
 CTRL_P = "\x10"
 CTRL_Z = "\x1a"
-SPACES = ["tk-octo · feat-login", "tk-octo · main", "notes"]
+SPACES = ["intermission · feat-login", "intermission · main", "notes"]
 
 ENTRIES = [
     Entry("/start-task", "Start a coding agent on a branch, in a Herdr space."),
@@ -296,14 +296,14 @@ def test_refused_choice_shows_the_reason_and_asks_again(
 
     def first_is_taken(index: int) -> str | None:
         asked.append(index)
-        return "tk-octo · feat-login already has a task." if index == 0 else None
+        return "intermission · feat-login already has a task." if index == 0 else None
 
     keys.send_text(ENTER + DOWN + ENTER)
 
     assert screen.choose("Spaces:", SPACES, first_is_taken) == 1
     assert asked == [0, 1]
     assert capsys.readouterr().out == (
-        coloured(Tone.BAD, "[-] tk-octo · feat-login already has a task.") + "\n"
+        coloured(Tone.BAD, "[-] intermission · feat-login already has a task.") + "\n"
     )
 
 
