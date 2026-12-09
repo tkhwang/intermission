@@ -159,7 +159,7 @@ intermission then creates the new branch with `workbranch add`, opens a tab in t
 
 ### `/start-tidy`
 
-`/start-tidy` has a new coding agent tidy a task you started, so that this change and the next are easier: understanding the code, tests, structure, documents.
+`/start-tidy` has a new coding agent tidy the branch you choose: the open task of yours on it, or, on a branch without a task (a new one too), a new task that is tidying from the start. It is so that this change and the next are easier: understanding the code, tests, structure, documents.
 
 ```text
 > /start-tidy the names in the login module

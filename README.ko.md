@@ -159,7 +159,7 @@ uv run intermission --version
 
 ### `/start-tidy`
 
-`/start-tidy` 는 시작한 task 에 coding agent 를 새로 붙여 정리 (tidy) 를 맡깁니다. 이번 변경과 다음 변경을 쉽게 만드는 일 (코드 이해, 테스트, 구조, 문서) 입니다.
+`/start-tidy` 는 고른 branch 에 coding agent 를 새로 붙여 정리 (tidy) 를 맡깁니다. 그 branch 에 열린 내 task 가 있으면 그 task 의 정리로, 없으면 (새 branch 포함) 처음부터 정리 중인 새 task 로 기록합니다. 이번 변경과 다음 변경을 쉽게 만드는 일 (코드 이해, 테스트, 구조, 문서) 입니다.
 
 ```text
 > /start-tidy 로그인 모듈의 이름들
