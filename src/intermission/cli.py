@@ -9,7 +9,13 @@ from dataclasses import dataclass, replace
 
 from intermission import __version__
 from intermission.settings import Language, config_path, load, save
-from intermission.work import Cancelled, Console, run_complete_task, run_start_task
+from intermission.work import (
+    Cancelled,
+    Console,
+    run_complete_task,
+    run_start_task,
+    run_start_tidy,
+)
 from intermission.work.flow import Tone, bad, choose, good, info, prefixed
 
 PROMPT = "> "
@@ -90,6 +96,12 @@ COMMANDS: dict[str, Command] = {
             "Start a coding agent on a branch, in a Herdr space.",
             run_start_task,
             arguments="[what to do]",
+        ),
+        Command(
+            "/start-tidy",
+            "Have an agent tidy a branch, so the next change is easier.",
+            run_start_tidy,
+            arguments="[where to tidy]",
         ),
         Command(
             "/complete-task",

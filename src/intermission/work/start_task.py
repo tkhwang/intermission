@@ -11,14 +11,20 @@ is new, open a tab, start the agent, record the task when it is new, send the
 summary.
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from intermission.work.choosing import (
+    ask_new_branch,
+    choose_agent,
+    choose_branch,
+    choose_space,
+    owner_of,
+)
 from intermission.work.flow import (
     Accounts,
     Advisors,
-    Agent,
     Backlog,
     Backlogs,
     Branch,
@@ -32,7 +38,6 @@ from intermission.work.flow import (
     Spaces,
     Suggestion,
     SuggestionContext,
-    Tab,
     TaskRecord,
     Tasks,
     bad,
@@ -42,6 +47,8 @@ from intermission.work.flow import (
     info,
     waiting,
 )
+from intermission.work.guides import START_TASK, sent_with, shown_with
+from intermission.work.handoff import Outcome, failure, hand_off, restated
 from intermission.work.resume import Resume
 
 # How many recent commits of each repository an agent is shown to suggest work.
@@ -112,114 +119,15 @@ class Start:
             lines += [f"- {work}" for work in self.later]
         return "\n".join(lines)
 
+    @property
+    def shown(self) -> str:
+        """The summary as the user confirms it, naming the guide that goes along."""
+        return shown_with(self.summary, START_TASK)
 
-def _ask_new_branch(
-    console: Console,
-    project: Project,
-    projects: Projects,
-    accounts: Accounts,
-    tasked: Collection[str],
-    suggested: Suggestion | None = None,
-    planned: Collection[str] = (),
-) -> Branch:
-    """Ask for the type and the name of a new branch, and return what it will be.
-
-    Nothing is made yet. A type or a name that cannot be used is asked again,
-    with the reason: a branch in ``tasked`` already has a task, started or
-    completed, and one in ``planned`` is taken by other work started with it.
-    The type and the name of ``suggested`` are tried first, without asking;
-    the name is asked only when it cannot be used. Raises ``Failed`` when the
-    project gets no new branch.
-    """
-    parent = projects.parent_branch(project)
-    task_type = None
-    if parent is None:
-        types = projects.task_types()
-        if suggested is not None and suggested.kind in types:
-            task_type = suggested.kind
-        while task_type is None:
-            answer = console.ask(f"Task type ({', '.join(types)}) [feat]: ").strip()
-            if (answer or "feat") in types:
-                task_type = answer or "feat"
-            else:
-                bad(console, f'"{answer}" is not a task type.')
-    first = suggested.name if suggested is not None else None
-    while True:
-        if first is not None:
-            name, first = first, None
-        else:
-            name = console.ask(
-                f"Name of the new branch (after {parent or task_type}): "
-            )
-        try:
-            branch = projects.name_branch(project, name.strip(), task_type)
-        except Failed as failed:
-            bad(console, str(failed))
-            continue
-        if branch.name in tasked:
-            bad(console, f"{branch.name} already has a task: choose another name.")
-            continue
-        if branch.name in planned:
-            bad(console, f"{branch.name} is for other work: choose another name.")
-            continue
-        problem = accounts.branch_problem(project, branch.name)
-        if problem is None:
-            return branch
-        bad(console, problem)
-
-
-def _space_label(space: Space, project: Project | None) -> str:
-    """Name a space in the list: ``[project] space``.
-
-    The space keeps its own name, so spaces that work in the same folder can
-    be told apart; the branch is chosen in the next question. A space outside
-    every project gets ``[-]``.
-    """
-    return f"[{project.name if project else '-'}] {space.name}"
-
-
-def _choose_space(
-    console: Console, spaces: Spaces, projects: Projects
-) -> tuple[Space, Project]:
-    """Ask for the space to start in, and return it and the project it works on.
-
-    Every space is listed; one outside a project is refused with the reason.
-    Raises ``Failed`` when herdr or workbranch cannot be used, or herdr has no
-    space.
-    """
-    reason = spaces.unavailable() or projects.unavailable()
-    if reason:
-        raise Failed(reason)
-    found = spaces.spaces()
-    if not found:
-        raise Failed("herdr has no space to start a task in.")
-    owners = projects.projects_of(found)
-
-    def outside_a_project(index: int) -> str | None:
-        candidate = found[index]
-        if candidate.id in owners:
-            return None
-        return (
-            f"{candidate.name} is not a workbranch project: "
-            "choose a space that works in a folder of one."
-        )
-
-    labels = [_space_label(space, owners.get(space.id)) for space in found]
-    space = found[choose(console, "Spaces:", labels, outside_a_project)]
-    return space, owners[space.id]
-
-
-def _owner(accounts: Accounts, project: Project) -> str:
-    """Return who owns a task of ``project``: the ``user.email`` of its git.
-
-    Raises ``Failed`` when git has none.
-    """
-    owner = accounts.email(project)
-    if owner is None:
-        raise Failed(
-            f"git has no user.email in {project.base}: set it to own the task."
-        )
-    return owner
+    @property
+    def message(self) -> str:
+        """What the agent gets first: the summary, then the guide of its work."""
+        return sent_with(self.summary, START_TASK)
 
 
 def _choose_branch(
@@ -234,16 +142,12 @@ def _choose_branch(
     """Ask for the branch to start on, and return it and whether it is new.
 
     ``tasked`` holds the task of each branch that has one. A branch with a
-    completed task is refused with the reason, and so is a branch whose
-    started task ``owner`` does not own. A branch whose task ``owner`` started
-    is taken: its task is resumed.
+    completed task is refused with the reason, and so is a branch whose open
+    task, started or tidying, ``owner`` does not own. A branch whose open task
+    ``owner`` started is taken: its task is resumed.
     """
 
-    def refused(index: int) -> str | None:
-        if index == len(project.branches):
-            return None
-        name = project.branches[index].name
-        task = tasked.get(name)
+    def refused(name: str, task: TaskRecord | None) -> str | None:
         if task is None:
             return None
         if task.status == "completed":
@@ -255,23 +159,14 @@ def _choose_branch(
             )
         return None
 
-    labels = [
-        f"{branch.name} (task {tasked[branch.name].status})"
-        if branch.name in tasked
-        else branch.name
-        for branch in project.branches
-    ]
-    title = f"Branches of {project.name} (space {space.name}):"
-    index = choose(console, title, [*labels, "(new branch)"], refused)
-    if index == len(project.branches):
-        return _ask_new_branch(console, project, projects, accounts, tasked), True
-    return project.branches[index], False
-
-
-def _choose_agent(console: Console, tasks: Tasks) -> str:
-    """Ask for the coding agent that works on the task, and return its kind."""
-    kinds = tasks.agents()
-    return kinds[choose(console, "Agents:", kinds)]
+    return choose_branch(
+        console,
+        space,
+        project,
+        tasked,
+        refused,
+        new=lambda: ask_new_branch(console, project, projects, accounts, tasked),
+    )
 
 
 def _ask_request(console: Console, request: str) -> str:
@@ -470,7 +365,7 @@ def _plan_starts(
     starts: list[Start] = []
     for work in plan.work:
         planned = [start.branch.name for start in starts]
-        branch = _ask_new_branch(
+        branch = ask_new_branch(
             console, project, projects, accounts, tasked, work, planned
         )
         starts.append(
@@ -498,7 +393,7 @@ def _confirm_starts(
 
     Raises ``Cancelled`` when the user does not confirm.
     """
-    console.show("\n\n".join(start.summary for start in starts))
+    console.show(shown_with("\n\n".join(start.summary for start in starts), START_TASK))
     if later:
         info(console, "Not started now, it waits for the work above:")
         console.show("\n".join(f"- {work}" for work in later))
@@ -566,8 +461,8 @@ def _plan(
     ``Cancelled`` when the user leaves a question or refuses the summary, and
     ``Failed`` when the task cannot be started as things are.
     """
-    space, project = _choose_space(console, spaces, projects)
-    owner = _owner(accounts, project)
+    space, project = choose_space(console, spaces, projects)
+    owner = owner_of(accounts, project)
     records = tasks.records_of(project.name)
     tasked = {record.branch: record for record in records}
     way = _choose_way(console) if not request.strip() else WRITE
@@ -586,7 +481,7 @@ def _plan(
         chosen = _suggest(
             console, agent, project, projects, accounts, advisors, records, backlogs
         )
-        branch = _ask_new_branch(console, project, projects, accounts, tasked, chosen)
+        branch = ask_new_branch(console, project, projects, accounts, tasked, chosen)
         start = Start(
             chosen.title,
             space,
@@ -602,7 +497,7 @@ def _plan(
         branch, new = _choose_branch(
             console, space, project, projects, accounts, tasked, owner
         )
-        agent = _choose_agent(console, tasks)
+        agent = choose_agent(console, tasks)
         task = tasked.get(branch.name)
         if task is None:
             request = _ask_request(console, request)
@@ -611,29 +506,18 @@ def _plan(
             note = _ask_note(console, request)
             tabs = tuple(spaces.tabs_in(branch.folder))
             start = Resume(task, space, branch, agent, note, tabs)
-    console.show(start.summary)
+    console.show(start.shown)
     if not confirm(console, "Start?"):
         raise Cancelled
     return start if isinstance(start, Resume) else [start]
 
 
-def _close(spaces: Spaces, tab: Tab, reason: str) -> tuple[str, bool]:
-    """Close the tab of a start that failed, and return the reason to show.
-
-    The second value says whether the user stopped the closing with Ctrl+C.
-    """
-    try:
-        spaces.close_tab(tab.id)
-    except Failed as failed:
-        return f"{reason} Its tab is still open: {failed}", failed.interrupted
-    return reason, False
-
-
-def _still_started(start: Resume, tasks: Tasks) -> str | None:
+def _still_open(start: Resume, tasks: Tasks) -> str | None:
     """Return why ``start`` cannot resume its task now, or None when it can.
 
-    The user may take a while to confirm, and the task may be completed
-    meanwhile, so it is looked at again just before anything changes.
+    A task that is not completed, started or tidying, can be resumed. The user
+    may take a while to confirm, and the task may be completed meanwhile, so
+    it is looked at again just before anything changes.
     """
     task = next(
         (
@@ -643,93 +527,34 @@ def _still_started(start: Resume, tasks: Tasks) -> str | None:
         ),
         None,
     )
-    if task is None or task.status != "started":
+    if task is None or task.status == "completed":
         return f"Task {start.key} is no longer started: nothing was resumed."
     return None
 
 
-def _send_summary(
-    start: Start | Resume, agent: Agent, console: Console, spaces: Spaces
-) -> bool:
-    """Send the summary to the agent as its first message.
+def _record(start: Start | Resume, tasks: Tasks) -> Callable[[], None]:
+    """Return what records ``start`` once its agent runs: a new task is recorded,
+    and a resumed task is not recorded again.
 
-    An agent that waits at a question of its own takes no message. Its screen
-    is shown, and Enter is pressed for it only when the user says so. When the
-    summary cannot be sent, it is shown in full for the user to pass on.
-    Return whether the user stopped it with Ctrl+C or the end of input, rather
-    than refusing to press Enter.
+    What it returns raises ``Failed`` with the reason when the task is not
+    recorded.
     """
-    stopped = False
-    try:
-        while agent.blocked:
-            info(console, f"{agent.name} asks before it takes a message:")
-            screen = spaces.read(agent)
-            console.show(screen)
-            if not confirm(console, "Press Enter for it?"):
-                reason = "it still waits at its question."
-                break
-            # The question may have changed while the user read it, and Enter
-            # must answer only the question the user saw.
-            if spaces.read(agent) != screen:
-                info(console, f"{agent.name} shows something else now.")
-                continue
-            spaces.press_enter(agent)
-            agent = spaces.wait(agent)
-        else:
-            spaces.prompt(agent, start.summary)
-            return False
-    except Cancelled:
-        reason, stopped = "it still waits at its question.", True
-    except Failed as failed:
-        reason, stopped = str(failed), failed.interrupted
-    bad(console, f"The summary was not sent to {agent.name}: {reason}")
-    console.show(start.summary)
-    return stopped
 
+    def record() -> None:
+        if isinstance(start, Resume):
+            return
+        try:
+            tasks.start(
+                start.project.name,
+                start.branch.name,
+                start.agent,
+                start.request,
+                start.owner,
+            )
+        except Failed as failed:
+            raise restated(f"The task was not recorded: {failed}", failed) from failed
 
-def _failed(text: str, cause: Failed) -> Failed:
-    """Return a failure that says ``text`` and keeps whether ``cause`` was stopped
-    with Ctrl+C."""
-    failed = Failed(text)
-    failed.interrupted = cause.interrupted
-    return failed
-
-
-def _start_and_record(
-    start: Start | Resume, tab: Tab, spaces: Spaces, tasks: Tasks
-) -> Agent:
-    """Start the agent of ``tab``, then record a new task, and return the agent.
-
-    A resumed task is not recorded again. Raises ``Failed`` with the reason
-    when either step fails. The tab is left for the caller to close.
-    """
-    try:
-        agent = spaces.start_agent(tab)
-    except Failed as failed:
-        raise _failed(f"{start.agent} did not start: {failed}", failed) from failed
-    if isinstance(start, Resume):
-        return agent
-    try:
-        tasks.start(
-            start.project.name,
-            start.branch.name,
-            start.agent,
-            start.request,
-            start.owner,
-        )
-    except Failed as failed:
-        raise _failed(f"The task was not recorded: {failed}", failed) from failed
-    return agent
-
-
-@dataclass(frozen=True)
-class _Outcome:
-    """How starting one piece of work went: the line that says so, whether its
-    agent runs with its task, and whether the user stopped it with Ctrl+C."""
-
-    line: str
-    started: bool = False
-    stopped: bool = False
+    return record
 
 
 def _launch(
@@ -738,7 +563,7 @@ def _launch(
     spaces: Spaces,
     projects: Projects,
     tasks: Tasks,
-) -> _Outcome:
+) -> Outcome:
     """Start the agent of ``start`` and send it the summary, saying how it went.
 
     The branch is made first when it is new, and a new task is recorded once
@@ -746,49 +571,35 @@ def _launch(
     A step that fails is shown with its reason, and the outcome says so;
     Ctrl+C while the agent starts closes its tab and is raised again.
     """
-
-    def failed_with(
-        text: str, failed: Failed | None = None, stopped: bool = False
-    ) -> _Outcome:
-        bad(console, text)
-        stopped = stopped or (failed is not None and failed.interrupted)
-        return _Outcome(f"{start.branch.name}: {text}", stopped=stopped)
-
     if isinstance(start, Resume):
         try:
-            reason = _still_started(start, tasks)
+            reason = _still_open(start, tasks)
         except Failed as failed:
-            return failed_with(str(failed), failed)
+            return failure(console, start.branch, str(failed), failed)
         if reason:
-            return failed_with(reason)
+            return failure(console, start.branch, reason)
     if isinstance(start, Start) and start.new:
         info(console, f"Creating {start.branch.name} with workbranch...")
         try:
             projects.add(start.project, start.branch)
         except Failed as failed:
-            return failed_with(f"Creating {start.branch.name} failed: {failed}", failed)
-    info(console, f"Starting {start.agent} in {start.space.name}...")
-    try:
-        tab = spaces.open_tab(
-            start.space, start.branch.folder, start.branch.name, start.agent
-        )
-    except Failed as failed:
-        return failed_with(f"No tab was opened: {failed}", failed)
-    try:
-        agent = _start_and_record(start, tab, spaces, tasks)
-    except Failed as failed:
-        text, stopped = _close(spaces, tab, str(failed))
-        return failed_with(text, failed, stopped)
-    except KeyboardInterrupt:
-        # An agent stopped before it is ready, or before its task is recorded,
-        # does not stay.
-        bad(console, _close(spaces, tab, f"{start.agent} was stopped.")[0])
-        raise
-    stopped = _send_summary(start, agent, console, spaces)
+            return failure(
+                console,
+                start.branch,
+                f"Creating {start.branch.name} failed: {failed}",
+                failed,
+            )
     done = "Resumed" if isinstance(start, Resume) else "Started"
-    line = f"{done} Task {start.key} with {start.agent} in {start.space.name}."
-    good(console, line)
-    return _Outcome(line, started=True, stopped=stopped)
+    return hand_off(
+        start.space,
+        start.branch,
+        start.agent,
+        start.message,
+        f"{done} Task {start.key} with {start.agent} in {start.space.name}.",
+        _record(start, tasks),
+        console,
+        spaces,
+    )
 
 
 def _launch_all(
@@ -804,12 +615,12 @@ def _launch_all(
     rest still start. Ctrl+C stops the piece of work it falls on, as when it
     starts alone, and none after it is started; tasks already started stay.
     """
-    outcomes: list[_Outcome] = []
+    outcomes: list[Outcome] = []
     for start in starts:
         try:
             outcome = _launch(start, console, spaces, projects, tasks)
         except KeyboardInterrupt:
-            outcome = _Outcome(
+            outcome = Outcome(
                 f"{start.branch.name}: {start.agent} was stopped.", stopped=True
             )
         outcomes.append(outcome)

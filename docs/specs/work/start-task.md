@@ -31,7 +31,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
      | `Get suggestions` | `An agent reads the backlog and code and suggests work.` | "제안받기" 절 |
 
      할 일을 썼으면 묻지 않고 3번으로 간다.
-3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: started 면 `(task started)`, completed 면 `(task completed)` 다. completed branch 를 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다. started branch 는 그 Task 의 owner 가 고르면 "이어서 시작하기" 절로 가고, owner 가 아니면 `<branch> is owned by <owner>, not <email>: only its owner resumes its task.` 를 보이고 다시 묻는다.
+3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: `(task started)`, `(task tidying)`, `(task completed)` 처럼 Task 의 `status` 다. completed branch 를 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다. 열린 Task (completed 가 아닌 Task: started, tidying) 의 branch 는 그 Task 의 owner 가 고르면 "이어서 시작하기" 절로 가고, owner 가 아니면 `<branch> is owned by <owner>, not <email>: only its owner resumes its task.` 를 보이고 다시 묻는다.
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
 6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
@@ -49,7 +49,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 묻는 자리에서 Ctrl+C, 입력 끝, 거절은 `Cancelled.` 를 보이고 message 창으로 돌아간다. 상태를 바꾸는 바깥 명령과 DB 쓰기는 한 번도 일어나지 않는다.
 
-확인하면 아래 순서로 실행하고, 끝에 `Started Task <key> with <agent> in <space>.` 를 보인다. 이어서 시작하기는 1번과 4번을 건너뛰고 끝에 `Resumed Task <key> with <agent> in <space>.` 를 보인다.
+확인하면 아래 순서로 실행하고, 끝에 `Started Task <key> with <agent> in <space>.` 를 보인다. 이어서 시작하기는 1번과 4번을 건너뛰고 끝에 `Resumed Task <key> with <agent> in <space>.` 를 보인다. 이어서 시작하기도 `/start-task` 안내를 보낸다. `tidying` task 도 같다: tidy 안내는 `/start-tidy` 로만 간다.
 
 1. 새 branch 면 `workbranch add` 로 만든다. 실패하면 `Creating <branch> failed: <이유>` 를 보이고 멈춘다. workbranch 가 폴더를 만든 뒤에 실패했으면 (설정한 setup 명령 등) 그 폴더가 생겼다는 것과, workbranch 로 마무리한 뒤 목록에서 그 branch 를 고르라는 안내를 덧붙인다.
 2. 그 space 에 tab 을 연다. 이름은 branch, 작업 폴더는 task 폴더이고, focus 는 옮기지 않는다. tab 은 agent 를 바로 실행한다 (`codex` 는 `codex --no-daemon`). 실패하면 `No tab was opened: <이유>`.
@@ -61,12 +61,12 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 ## 이어서 시작하기
 
-branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면, 그 Task 를 이어서 시작한다. 쓰던 tab 을 닫았거나 같은 branch 에 agent 를 하나 더 붙일 때 쓴다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
+branch 목록에서 사용자가 owner 인 열린 Task (started, tidying) 의 branch 를 고르면, 그 Task 를 이어서 시작한다. 쓰던 tab 을 닫았거나 같은 branch 에 agent 를 하나 더 붙일 때 쓴다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
 
 1. **agent**: 위 흐름의 5번과 같이 고른다. Task 의 agent 와 달라도 된다.
 2. **덧붙일 말**: 명령 뒤에 쓴 글이다. 없으면 `Anything to add? (Enter skips) ` 로 한 번 묻고, 비었거나 공백뿐이면 덧붙일 말이 없다. 다시 묻지 않는다.
 3. **tab**: 그 branch 의 task 폴더에서 이미 일하는 tab 을 `/complete-task` 와 같은 규칙으로 찾는다 (`docs/specs/work/complete-task.md` 의 닫을 tab). 찾기가 실패하면 이유 한 줄을 보이고 멈춘다. tab 이 있어도 막지 않는다.
-4. **summary**: 아래 줄을 보이고 `Start?` 로 확인을 묻는다. 확인 화면과 agent 에 보내는 message 가 같다. 확인 질문은 이것 하나다.
+4. **summary**: 아래 줄을 보이고 `Start?` 로 확인을 묻는다. agent 에는 summary 뒤에 빈 줄 하나와 `/start-task` 안내 전문 (`src/intermission/work/guides/start_task.md`) 을 붙여 보내고, 확인 화면에는 summary 아래 `Guide: starting a task (intermission), sent to the agent with this summary` 한 줄만 보인다. 확인 질문은 이것 하나다.
 
    ```text
    Action: resume_task
@@ -82,7 +82,7 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 
    agent 가 일하는 중인 tab 에는 ` (working)`, intermission 이 도는 tab 에는 ` (intermission)` 가 붙는다. 이어서 시작하기는 tab 을 닫지 않는다.
 
-그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다. 확인을 기다리는 사이 Task 가 끝났을 수 있으므로, tab 을 열기 전에 Task 를 다시 읽는다. 더는 started 가 아니면 `Task <key> is no longer started: nothing was resumed.` 를, 다시 읽기가 실패하면 그 이유를 보이고 아무것도 바꾸지 않는다.
+그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다. 확인을 기다리는 사이 Task 가 끝났을 수 있으므로, tab 을 열기 전에 Task 를 다시 읽는다. completed 가 되었으면 `Task <key> is no longer started: nothing was resumed.` 를, 다시 읽기가 실패하면 그 이유를 보이고 아무것도 바꾸지 않는다.
 
 ## 제안받기
 
@@ -96,7 +96,7 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
    - **답변 언어**: 설정의 답변 언어 (`docs/specs/core/settings.md`) 가 English 이면 prompt 는 언어를 말하지 않는다 (설정이 생기기 전과 같다). 그 밖의 언어면 출력 형식 설명 바로 뒤에 `Write the title and the why in <언어의 영어 이름>. Keep the type, the name and the evidence as described above.` 한 줄을 더한다 (한국어는 `Korean`). JSON Schema 와 type·name·evidence 의 꼴은 언어와 상관없다. 설정은 `/start-task` 를 시작할 때 읽고, 쓸 수 없으면 그 이유 한 줄을 space 고르기 앞에 보인 뒤 English 로 묻는다. claude 와 codex 가 같은 prompt 를 받는다.
 4. **거르기**: 제안의 type 과 이름이 정하는 branch 가 이미 Task (started 또는 completed) 를 가진 branch 면 그 제안을 뺀다. Task 가 있는 branch 는 폴더도 있으므로, branch·폴더가 이미 있는지와 상관없이 이름으로 본다. Task 는 없지만 branch·폴더가 이미 있는 제안은 남기고, 고른 뒤 5번에서 이름을 다시 묻는다. 남은 제안이 없으면 `<agent> suggested only work on branches that have a task: write what to do instead.` 를 보이고 멈춘다.
 5. **고르기**: `Suggestions of <agent>:` 아래 제안마다 `[<type>] <title>`, `  Why: <why>`, `  Evidence: <파일들>` 을 보이고, `Start which?` 에서 하나를 고른다. branch 목록은 건너뛰고 언제나 새 branch 다. 제안의 type 과 이름으로 위 "새 branch" 절의 규칙대로 branch 를 정한다 (feature base 에서는 type 을 쓰지 않는다). 그 이름을 쓸 수 없으면 그 절의 이유를 보이고 이름을 묻는다.
-6. **summary**: 위 일곱 줄에 두 줄을 더한다. `Request:` 는 제안의 `title` 이다. 확인 화면과 agent 에 보내는 message 가 같다.
+6. **summary**: 위 일곱 줄에 두 줄을 더한다. `Request:` 는 제안의 `title` 이다. 안내는 4 와 같이 붙는다.
 
    ```text
    Why: <why>
@@ -126,7 +126,7 @@ branch 목록에서 사용자가 owner 인 started Task 의 branch 를 고르면
 6. **돌아오기**: 사용자가 claude 를 끝내면 intermission 이 결과 파일을 다시 검사해 읽는다: 빈 글, 모르는 type, 쓸 수 없는 이름, 빠진 필드, NUL 문자 (바깥 명령의 인자가 될 수 없음) 가 있는 일과, 앞의 일과 type·이름이 같은 일은 버리고, 빈 나중 일과 NUL 이 든 나중 일도 버린다. type·이름은 달라도 같은 branch 가 되는 일 (feature branch 에서는 type 이 branch 이름에 들어가지 않는다) 은 버리지 않고 8번에서 이름을 다시 묻는다. 시작할 일이 하나도 남지 않으면 `claude: the plan holds no work that can be started` 를 보이고 멈춘다. `submit_plan` 을 한 번도 받아들이지 않고 끝났으면 `Cancelled.` 다. 결과 없이 claude 가 exit 0 이 아니게 끝났으면 `claude: it ended with exit status <N> before a plan was submitted` 를 보이고 멈춘다. 임시 폴더는 어느 경우에도 지운다.
 7. **맡을 agent**: `Agent to do the work:` 에서 `claude`, `codex`, `grok` 가운데 한 번 고른다. 대화한 agent 와 달라도 되고, 시작할 일은 모두 그 agent 가 맡는다.
 8. **branch**: 일마다 아래 "새 branch" 절의 규칙대로 새 branch 를 정한다. 일의 type 과 이름을 먼저 쓰고, 쓸 수 없으면 이름을 묻는다. 그 branch 가 이미 Task (started 또는 completed) 를 가지면 `<branch> already has a task: choose another name.` 를 보이고 이름을 묻는다. 같은 결과의 앞선 일이 정한 branch 는 `<branch> is for other work: choose another name.` 를 보이고 다시 묻는다.
-9. **summary**: 일마다 위 일곱 줄에 아래 줄을 더한 summary 를 빈 줄로 나누어 보이고, 나중 일이 있으면 `Not started now, it waits for the work above:` 아래 한 줄씩 보인 뒤, `Start <N> tasks?` (하나면 `Start 1 task?`) 로 한 번 확인한다. `Request:` 는 일의 `title` 이다. 일마다 확인 화면의 summary 와 그 agent 에 보내는 message 가 같다.
+9. **summary**: 일마다 위 일곱 줄에 아래 줄을 더한 summary 를 빈 줄로 나누어 보이고, 나중 일이 있으면 `Not started now, it waits for the work above:` 아래 한 줄씩 보인 뒤, `Start <N> tasks?` (하나면 `Start 1 task?`) 로 한 번 확인한다. `Request:` 는 일의 `title` 이다. 안내 이름 줄은 모든 summary 아래 한 번 보이고, 일마다 그 agent 에는 그 일의 summary 와 안내 전문을 보낸다.
 
     ```text
     Why: <why>
@@ -200,7 +200,12 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 |---|---|
 | `flow/` | 흐름이 함께 쓰는 것. class 마다 파일 하나 (`docs/specs/core/project.md` 의 코드 배치) 이고 `flow/__init__.py` 가 모두 다시 내보낸다: 예외 (`Cancelled`, `Failed`: Ctrl+C 로 멈춘 것인지를 `interrupted` 로 함께 가진다), 타입 (`Space`, `Branch`, `Project`, `Tab`, `FoundTab`, `Agent`, `TaskRecord`, `Suggestion`, `SuggestionContext`, `Backlog`, `Plan`), Protocol 여덟 (`Console`, `Chooser`, `Spaces`, `Projects`, `Accounts`, `Tasks`, `Advisors`, `Backlogs`). `asking.py` 의 고르기 (`choose`) 와 확인 (`confirm`) 은 console 이 `Chooser` 면 고르기와 확인을 맡기고, 아니면 번호와 `[Y/n]` 로 묻는다 |
 | `start_task.py` | `/start-task` 흐름. `flow` 에만 기대고 바깥 명령, ontology, 입출력을 직접 쓰지 않는다 |
-| `resume.py` | 이어서 시작하기에서 확인하는 것과 그 summary, 이미 열린 tab 의 표시 (`Resume`) |
+| `choosing.py` | agent 를 시작하는 명령이 같은 순서로 묻는 고르기: space (`choose_space`), branch (`choose_branch`), 새 branch (`ask_new_branch`), agent (`choose_agent`). 명령마다 고를 수 없는 space·branch 의 이유를 넘긴다 |
+| `handoff.py` | 확인한 일을 agent 에게 넘기는 절차 (`hand_off`): tab 열기 → agent 시작 → 기록 → summary 보내기. 막힌 agent, 실패한 tab 닫기, Ctrl+C 를 다룬다. `/start-task` 와 tidy 를 시작하는 흐름이 함께 쓴다 |
+| `start_tidy.py` | `/start-tidy` 흐름 (`docs/specs/work/start-tidy.md`). `/complete-task` 의 tidy 도 이것을 부른다 |
+| `tidy.py` | tidy 를 시작할 때 확인하는 것과 그 summary (`Tidy`). 열린 Task 의 정리와 새 Task 로 시작하는 정리 둘 다 |
+| `guides/` | agent 에 summary 와 함께 보내는 안내 (`start_task.md`, `tidy.md`) 와 그것을 읽어 화면용 (`shown_with`)·전송용 (`sent_with`) 메시지를 만드는 함수. 문구는 README 가 인용한 Kent Beck 의 features·futures 를 따른다 |
+| `resume.py` | 이어서 시작하기에서 확인하는 것과 그 summary (`Resume`), 이미 열린 tab 의 표시 (`tab_label`, tidy 도 쓴다) |
 | `complete_task.py` | `/complete-task` 흐름 (`docs/specs/work/complete-task.md`). 같은 규칙을 따른다 |
 | `herdr.py` | Herdr.app (`herdr-app`, `hc`) |
 | `herdr_terminal.py` | `herdr.py` 가 읽는 terminal 하나의 폴더와 agent 상태 (`HerdrTerminal`) |
@@ -213,9 +218,9 @@ workbranch 가 `workbranch add <폴더>` 에서 정하는 이름을 그대로 �
 | `plan_prompt.py` | 대화로 정하기의 지시 (답변 언어 포함), `submit_plan` 의 입력 schema, 결과 검사. MCP 서버와 `Claude` 가 함께 쓴다 |
 | `plan_server.py` | `submit_plan` 하나를 제공하는 의존성 없는 MCP stdio 서버 (`PlanServer`). agent 가 `python -m intermission.work.plan_server` 로 띄운다 |
 | `backlog_files.py` | repo 의 tk-workflow config 가 정한 backlog 파일을 읽는 `Backlogs` 구현 (`BacklogFiles`) |
-| `tasks.py` | DB 와 ontology (`start_task`, `complete_task`) |
+| `tasks.py` | DB 와 ontology (`start_task`, `start_tidy`, `complete_task`) |
 | `_process.py` | 바깥 명령 실행 (`run`, terminal 에 붙인 `run_attached`) 과 오류 한 줄 |
-| `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task`, `run_complete_task` |
+| `__init__.py` | 위 구현으로 흐름을 실행하는 `run_start_task`, `run_start_tidy`, `run_complete_task` |
 
 ## 테스트
 

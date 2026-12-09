@@ -26,7 +26,7 @@ uv sync               # needs uv; it downloads Python 3.13 if you do not have it
 uv run intermission   # opens the message window; /help lists the commands
 ```
 
-> Early stage. For now `/start-task` starts a coding agent on a branch of your project and `/complete-task` completes that work. The tidy step and choosing the next task under "What intermission adds" are the plan, and they are built as the work goes on. See [Usage](#usage) for the details.
+> Early stage. For now `/start-task` starts a coding agent on a branch of your project, `/start-tidy` has an agent tidy it, and `/complete-task` asks you to tidy or skip before it completes that work. Choosing the next task under "What intermission adds" is the plan, and it is built as the work goes on. See [Usage](#usage) for the details.
 
 ## Reference
 
@@ -96,14 +96,14 @@ Today's AI coding tools go all-in on features. intermission does not try to writ
 
 The name tidy comes from Beck's book *Tidy First?*. Tidying in intermission is wider than Beck's tidyings, which are small structure changes. It also covers understanding the code just written, tests, structure, and writing down what was learned.
 
-So far there are `start_task` and `complete_task`. The tidy step between them and choosing the next task are not built yet.
+So far the microscopic part is built: `start_task`, the tidy step (`start_tidy`, or `skip_tidy` to skip it), `start_tidy_task` to start tidying as a task of its own, and `complete_task`. Choosing the next task is not built yet.
 
 ## Usage
 
 ### Requirements
 
 - [uv](https://docs.astral.sh/uv/). It downloads Python 3.13 if you do not have it.
-- For `/start-task` and `/complete-task`:
+- For `/start-task`, `/start-tidy` and `/complete-task`:
   - Herdr.app, with its `herdr-app` and `hc` commands on your `PATH`. Run `intermission` in a terminal of Herdr.app.
   - [workbranch](https://github.com/tkhwang/workbranch), with your projects registered in it.
   - git, with `user.email` set in each project. It becomes the owner of the task.
@@ -155,7 +155,17 @@ To shape an idea with an agent:
 4. Choose the agent that does the work: claude, codex or grok, the same for every piece.
 5. Read the summaries, one for each piece of work with `Why:`, `Evidence:` and `Details:` lines, and the later work, then confirm them all at once. Each agent gets its own summary, with the later work in it.
 
-intermission then creates the new branch with `workbranch add`, opens a tab in the space with the agent working in the branch's folder, records the task, and sends the summary to the agent as its first message. When the agent stops at a question while it starts, intermission shows its screen and presses Enter in it once you agree.
+intermission then creates the new branch with `workbranch add`, opens a tab in the space with the agent working in the branch's folder, records the task, and sends the summary to the agent as its first message, followed by a short guide on what starting a task means (for tidying, what tidying means). The guides follow Kent Beck's features and futures from the talks in the Reference: build what is asked and burn as few futures as you can; tidy to win them back without changing behaviour. The confirm screen names the guide in one line. When the agent stops at a question while it starts, intermission shows its screen and presses Enter in it once you agree.
+
+### `/start-tidy`
+
+`/start-tidy` has a new coding agent tidy a task you started, so that this change and the next are easier: understanding the code, tests, structure, documents.
+
+```text
+> /start-tidy the names in the login module
+```
+
+It asks in the same order and on the same screens as `/start-task`: the space, then a branch or `(new branch)`, then the agent, then where to tidy (if you did not type it after the command), then the summary to confirm. A branch whose open task you own has that task tidied. A branch without a task, or a new branch, gets a new task that starts as tidying, so you can tidy without having started the work with `/start-task`. intermission then makes the new branch if you asked for one, opens a tab with the agent in the task folder, records the tidying, and sends the summary to the agent. Tabs already working in the folder stay open. The task stays open: complete it with `/complete-task` when the tidying is done.
 
 ### `/complete-task`
 
@@ -165,10 +175,15 @@ intermission then creates the new branch with `workbranch add`, opens a tab in t
 > /complete-task
 ```
 
-1. Choose one of the started tasks.
-2. Read the summary: the task, its folder, and the Herdr tabs that work in that folder (a tab whose agent is still working is marked). Confirm it with Yes (No or Esc cancels). Nothing changes before this.
+1. Choose one of the open tasks. A task that is tidying or skipped is marked so.
+2. A task that is still `started` asks first: `Tidy up so the next change is easier?` Tidy comes first, so Enter tidies.
+   - **tidy** goes on as `/start-tidy` does, in a space of the task's project and without asking the branch. The task stays open; complete it again when the tidying is done.
+   - **skip** goes on to the summary, and completes the task without tidying this time.
 
-intermission then records the task as completed and closes those tabs. It leaves the tab it runs in open, and a tab it cannot close is shown with the reason; the task is completed either way. The task folder and the branch stay. Only the owner of a task completes it, and a completed branch cannot be started again: start new work on a new branch.
+   A task that is tidying or skipped is not asked again. A task cannot be completed without one of them.
+3. Read the summary: the task, its folder, and the Herdr tabs that work in that folder (a tab whose agent is still working is marked). Confirm it with Yes (No or Esc cancels). Nothing changes before this.
+
+intermission then records the skip, if you chose it, records the task as completed and closes those tabs. If the task is not completed after the skip was recorded, it stays skipped and its tabs stay open. It leaves the tab it runs in open, and a tab it cannot close is shown with the reason; the task is completed either way. The task folder and the branch stay. Only the owner of a task completes it, and a completed branch cannot be started again: start new work on a new branch.
 
 intermission records each task in a SQLite file, `~/.config/intermission/intermission.db`. Set `INTERMISSION_DB` to use another file. A database made by an earlier version of intermission cannot be used: intermission says so and leaves it alone. Delete it, or set `INTERMISSION_DB` to another file, to start a new one.
 
@@ -178,11 +193,11 @@ intermission records each task in a SQLite file, `~/.config/intermission/intermi
 
 ## Ontology
 
-intermission describes what it works with as an ontology: object types, the actions that change them, and the roles that may run each action. The definition is one file, [`src/intermission/ontology/ontology.yaml`](src/intermission/ontology/ontology.yaml). So far it has one object type, `Task`, and two actions, `start_task` and `complete_task`.
+intermission describes what it works with as an ontology: object types, the actions that change them, and the roles that may run each action. The definition is one file, [`src/intermission/ontology/ontology.yaml`](src/intermission/ontology/ontology.yaml). So far it has one object type, `Task`, and five actions: `start_task`, `start_tidy_task`, `start_tidy`, `skip_tidy` and `complete_task`. A task is completed only once it is tidying or skipped.
 
 The engine that runs the ontology is [nano-onto](https://github.com/JayLZhou/nano-ontology). It is not on PyPI, so its source is kept in this repository under [`src/intermission/_vendor/`](src/intermission/_vendor/README.md), with a record of the upstream commit it came from and of any change we make to it. nano-onto is MIT licensed. Its license is `src/intermission/_vendor/nano_onto.LICENSE`.
 
-`/start-task` records a task by running the action `start_task`, and `/complete-task` completes it with `complete_task`. To try the ontology yourself, run the engine's own command line. The commands are written for a POSIX shell such as bash or zsh:
+`/start-task` records a task by running the action `start_task`, `/start-tidy` records its tidying with `start_tidy`, or starts a new task as tidying with `start_tidy_task`, and `/complete-task` completes it with `complete_task`, after `skip_tidy` when you skip tidying. To try the ontology yourself, run the engine's own command line. The commands are written for a POSIX shell such as bash or zsh:
 
 ```sh
 export NANO_ONTO_SCHEMA=src/intermission/ontology/ontology.yaml

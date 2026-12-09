@@ -4,7 +4,7 @@
 # for what its name means, so keep one meaning per name and write it here.
 
 name: intermission
-version: 0.3.0
+version: 0.4.0
 
 roles:
   owner:
@@ -47,12 +47,23 @@ object_types:
         description: What the task is about.
       status:
         type: string
-        enum: [started, completed]
+        enum: [started, tidying, skipped, completed]
         default: started
         label: Status
         description: >-
-          Where the task stands: started when start_task registers it, and
-          completed when complete_task ends it.
+          Where the task stands: started when start_task registers it and the
+          feature is being built, tidying once start_tidy has begun tidying it
+          (or start_tidy_task started it as tidying),
+          skipped once skip_tidy has passed over tidying, and completed when
+          complete_task ends it.
+      tidy:
+        type: string
+        enum: [tidied, skipped]
+        label: Tidy
+        description: >-
+          Whether the task was tidied before it ended: tidied once start_tidy
+          has run on it, skipped once the owner chose to skip tidying. Empty
+          until one of them happens, and kept when the task is completed.
       owner:
         type: string
         required: true
@@ -92,11 +103,101 @@ action_types:
           title: params.title
           owner: actor.id
 
+  start_tidy_task:
+    label: Start a task by tidying
+    description: >-
+      Register the work on one branch of a project as tidying from the start,
+      for a branch that has no task yet: tidying is started as a task of its
+      own. Whoever runs this action becomes the owner of the task. A branch of
+      a project is started only once, whichever action started it.
+    allowed_roles: [owner]
+    parameters:
+      project:
+        type: string
+        description: The workbranch project the task belongs to.
+      branch:
+        type: string
+        description: The git branch the task is worked on.
+      agent:
+        type: string
+        enum: [claude, codex, grok]
+        description: The coding agent that tidies.
+      title:
+        type: string
+        description: Where to tidy, which is what the task is about.
+    effects:
+      - create: Task
+        as: task
+        set:
+          task_id: params.project + ':' + params.branch
+          project: params.project
+          branch: params.branch
+          agent: params.agent
+          title: params.title
+          owner: actor.id
+          status: "'tidying'"
+          tidy: "'tidied'"
+
+  start_tidy:
+    label: Start tidying a task
+    description: >-
+      Begin tidying a started task: the work that makes this change and the
+      next ones easier, such as understanding, tests, structure and notes.
+      Only the owner starts it, on a task that is started or already tidying.
+    allowed_roles: [owner]
+    parameters:
+      task:
+        type: object_ref
+        object_type: Task
+        description: The task to tidy, by its project and branch.
+    rules:
+      - id: task_is_open
+        when: params.task.status not in ['started', 'tidying']
+        then: deny
+        message: The task is not started or tidying.
+      - id: owner_tidies
+        when: params.task.owner != actor.id
+        then: deny
+        message: Only the owner of the task tidies it.
+    effects:
+      - update: params.task
+        set:
+          status: "'tidying'"
+          tidy: "'tidied'"
+
+  skip_tidy:
+    label: Skip tidying a task
+    description: >-
+      Pass over tidying a started task, so that it can be completed without
+      it. Only the owner skips it, and only while the feature is being built:
+      a task that is already tidying is completed instead.
+    allowed_roles: [owner]
+    parameters:
+      task:
+        type: object_ref
+        object_type: Task
+        description: The task whose tidying is skipped, by its project and branch.
+    rules:
+      - id: task_is_started
+        when: params.task.status != 'started'
+        then: deny
+        message: The task is not started.
+      - id: owner_skips
+        when: params.task.owner != actor.id
+        then: deny
+        message: Only the owner of the task skips its tidying.
+    effects:
+      - update: params.task
+        set:
+          status: "'skipped'"
+          tidy: "'skipped'"
+
   complete_task:
     label: Complete a task
     description: >-
-      Mark a started task as completed. Only the owner of the task completes
-      it, and a completed task stays completed.
+      Mark a task as completed once it was tidied or its tidying was skipped:
+      a started task is never completed without one of them. Only the owner
+      of the task completes it, and a completed task stays completed.
     allowed_roles: [owner]
     parameters:
       task:
@@ -104,10 +205,10 @@ action_types:
         object_type: Task
         description: The task to complete, by its project and branch.
     rules:
-      - id: task_is_started
-        when: params.task.status != 'started'
+      - id: tidy_was_chosen
+        when: params.task.status not in ['tidying', 'skipped']
         then: deny
-        message: The task is not started.
+        message: The task is not tidying or skipped.
       - id: owner_completes
         when: params.task.owner != actor.id
         then: deny

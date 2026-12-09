@@ -37,6 +37,7 @@ from intermission.work import (
     plan_prompt,
     run_start_task,
     start_task,
+    start_tidy,
     suggest_prompt,
 )
 from intermission.work._process import CommandFailed, run, run_attached
@@ -44,6 +45,7 @@ from intermission.work.advisor_set import AdvisorSet
 from intermission.work.backlog_files import LIMIT, BacklogFiles
 from intermission.work.claude import Claude
 from intermission.work.codex import Codex
+from intermission.work.complete_task import TIDY_QUESTION
 from intermission.work.flow import (
     Agent,
     Backlog,
@@ -62,7 +64,9 @@ from intermission.work.flow import (
     prefixed,
 )
 from intermission.work.git import Git
+from intermission.work.guides import START_TASK, TIDY, guide, guide_title
 from intermission.work.herdr import Herdr
+from intermission.work.start_tidy import WHERE_QUESTION
 from intermission.work.tasks import TaskDatabase, database_path
 from intermission.work.workbranch import (
     TASK_TYPES,
@@ -438,6 +442,7 @@ def test_tasks_are_recorded_where_intermission_db_says(sandbox: "Sandbox") -> No
             "agent": "codex",
             "title": "fix the login bug",
             "status": "started",
+            "tidy": None,
             "owner": OWNER,
         }
     ]
@@ -534,22 +539,34 @@ def test_tasks_database_of_another_ontology_is_a_reason_and_is_closed(
     ] == []
 
 
-def test_open_tasks_are_the_started_ones_in_the_order_of_their_keys(
+def test_open_tasks_are_those_not_completed_in_the_order_of_their_keys(
     sandbox: "Sandbox",
 ) -> None:
     tasks = TaskDatabase()
     tasks.start("intermission", "fix/b", "codex", "second", OWNER)
     tasks.start("intermission", "feat/a", "claude", "first", OWNER)
+    tasks.start("intermission", "feat/d", "codex", "third", OWNER)
     tasks.start("other", "feat/c", "grok", "done", "lee@example.com")
+    lee = Actor("lee@example.com", "owner")
     engine = open_engine(sandbox.database)
     with closing(engine.store):
+        engine.execute("skip_tidy", {"task": "other:feat/c"}, lee)
+        engine.execute("complete_task", {"task": "other:feat/c"}, lee)
         engine.execute(
-            "complete_task", {"task": "other:feat/c"}, Actor("lee@example.com", "owner")
+            "skip_tidy", {"task": "intermission:fix/b"}, Actor(OWNER, "owner")
+        )
+        engine.execute(
+            "start_tidy", {"task": "intermission:feat/d"}, Actor(OWNER, "owner")
         )
 
     assert tasks.open_tasks() == [
         TaskRecord("intermission", "feat/a", "claude", "first", OWNER),
-        TaskRecord("intermission", "fix/b", "codex", "second", OWNER),
+        TaskRecord(
+            "intermission", "feat/d", "codex", "third", OWNER, "tidying", "tidied"
+        ),
+        TaskRecord(
+            "intermission", "fix/b", "codex", "second", OWNER, "skipped", "skipped"
+        ),
     ]
     assert tasks.open_tasks()[0].key == "intermission:feat/a"
 
@@ -564,11 +581,16 @@ def test_records_of_a_project_are_its_tasks_with_their_status(
     engine = open_engine(sandbox.database)
     with closing(engine.store):
         engine.execute(
+            "skip_tidy", {"task": "intermission:feat/a"}, Actor(OWNER, "owner")
+        )
+        engine.execute(
             "complete_task", {"task": "intermission:feat/a"}, Actor(OWNER, "owner")
         )
 
     assert tasks.records_of("intermission") == [
-        TaskRecord("intermission", "feat/a", "claude", "first", OWNER, "completed"),
+        TaskRecord(
+            "intermission", "feat/a", "claude", "first", OWNER, "completed", "skipped"
+        ),
         TaskRecord("intermission", "fix/b", "codex", "second", OWNER, "started"),
     ]
 
@@ -590,6 +612,8 @@ def test_open_tasks_of_a_database_that_does_not_exist_yet_are_none(
 def test_tasks_complete_the_task_of_its_owner(sandbox: "Sandbox") -> None:
     tasks = TaskDatabase()
     tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
+    tasks.skip_tidy(tasks.open_tasks()[0], OWNER)
+    assert [task.status for task in tasks.open_tasks()] == ["skipped"]
 
     tasks.complete(tasks.open_tasks()[0], OWNER)
 
@@ -601,6 +625,7 @@ def test_tasks_complete_the_task_of_its_owner(sandbox: "Sandbox") -> None:
             "agent": "codex",
             "title": "fix the login bug",
             "status": "completed",
+            "tidy": "skipped",
             "owner": OWNER,
         }
     ]
@@ -608,24 +633,33 @@ def test_tasks_complete_the_task_of_its_owner(sandbox: "Sandbox") -> None:
 
 
 @pytest.mark.parametrize(
-    ("actor", "reason"),
+    ("before", "actor", "reason"),
     [
         pytest.param(
+            ["skip_tidy"],
             "lee@example.com",
             "denied: Only the owner of the task completes it.",
             id="not-the-owner",
         ),
-        pytest.param(OWNER, "denied: The task is not started.", id="completed"),
+        pytest.param(
+            [], OWNER, "denied: The task is not tidying or skipped.", id="started"
+        ),
+        pytest.param(
+            ["skip_tidy", "complete"],
+            OWNER,
+            "denied: The task is not tidying or skipped.",
+            id="completed",
+        ),
     ],
 )
 def test_tasks_pass_on_why_the_engine_did_not_complete(
-    sandbox: "Sandbox", actor: str, reason: str
+    sandbox: "Sandbox", before: list[str], actor: str, reason: str
 ) -> None:
     tasks = TaskDatabase()
     tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
     task = tasks.open_tasks()[0]
-    if actor == OWNER:
-        tasks.complete(task, OWNER)
+    for step in before:
+        getattr(tasks, step)(task, OWNER)
     status = recorded(sandbox.database)[0]["status"]
 
     with pytest.raises(Failed) as failed:
@@ -635,9 +669,152 @@ def test_tasks_pass_on_why_the_engine_did_not_complete(
     assert recorded(sandbox.database)[0]["status"] == status
 
 
+def test_tasks_start_a_new_task_that_is_tidying(sandbox: "Sandbox") -> None:
+    tasks = TaskDatabase()
+
+    tasks.start_tidy_task("intermission", "feat/x", "codex", "the names", OWNER)
+
+    assert tasks.open_tasks() == [
+        TaskRecord(
+            "intermission", "feat/x", "codex", "the names", OWNER, "tidying", "tidied"
+        )
+    ]
+    assert stat.S_IMODE(sandbox.database.parent.stat().st_mode) == 0o700
+
+
+def test_tasks_pass_on_why_the_engine_did_not_start_a_tidying_task(
+    sandbox: "Sandbox",
+) -> None:
+    tasks = TaskDatabase()
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
+    before = recorded(sandbox.database)
+
+    with pytest.raises(Failed) as failed:
+        tasks.start_tidy_task("intermission", "feat/x", "codex", "the names", OWNER)
+
+    assert str(failed.value) == "Task 'intermission:feat/x' already exists"
+    assert recorded(sandbox.database) == before
+
+
+def test_tasks_skip_tidying_and_keep_the_task_open(sandbox: "Sandbox") -> None:
+    tasks = TaskDatabase()
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
+
+    tasks.skip_tidy(tasks.open_tasks()[0], OWNER)
+
+    assert tasks.open_tasks() == [
+        TaskRecord(
+            "intermission",
+            "feat/x",
+            "codex",
+            "fix the login bug",
+            OWNER,
+            "skipped",
+            "skipped",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("before", "actor", "reason"),
+    [
+        pytest.param(
+            [],
+            "lee@example.com",
+            "denied: Only the owner of the task skips its tidying.",
+            id="not-the-owner",
+        ),
+        pytest.param(
+            ["start_tidy"], OWNER, "denied: The task is not started.", id="tidying"
+        ),
+    ],
+)
+def test_tasks_pass_on_why_the_engine_did_not_skip_tidying(
+    sandbox: "Sandbox", before: list[str], actor: str, reason: str
+) -> None:
+    tasks = TaskDatabase()
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
+    task = tasks.open_tasks()[0]
+    for step in before:
+        getattr(tasks, step)(task, OWNER)
+    expected = recorded(sandbox.database)
+
+    with pytest.raises(Failed) as failed:
+        tasks.skip_tidy(task, actor)
+
+    assert str(failed.value) == reason
+    assert recorded(sandbox.database) == expected
+
+
 def test_tasks_complete_nothing_without_a_database(sandbox: "Sandbox") -> None:
     with pytest.raises(Failed) as failed:
         TaskDatabase().complete(
+            TaskRecord("intermission", "feat/x", "claude", "x", OWNER), OWNER
+        )
+
+    assert str(failed.value) == "Task 'intermission:feat/x' not found"
+    assert sandbox.created() == []
+
+
+def test_tasks_start_tidying_and_keep_the_task_open(sandbox: "Sandbox") -> None:
+    tasks = TaskDatabase()
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
+    tasks.start("intermission", "feat/y", "claude", "add a page", OWNER)
+
+    tasks.start_tidy(tasks.open_tasks()[0], OWNER)
+
+    assert [(task["status"], task["tidy"]) for task in recorded(sandbox.database)] == [
+        ("tidying", "tidied"),
+        ("started", None),
+    ]
+    assert tasks.open_tasks() == [
+        TaskRecord(
+            "intermission",
+            "feat/x",
+            "codex",
+            "fix the login bug",
+            OWNER,
+            "tidying",
+            "tidied",
+        ),
+        TaskRecord("intermission", "feat/y", "claude", "add a page", OWNER),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("actor", "reason"),
+    [
+        pytest.param(
+            "lee@example.com",
+            "denied: Only the owner of the task tidies it.",
+            id="not-the-owner",
+        ),
+        pytest.param(
+            OWNER, "denied: The task is not started or tidying.", id="completed"
+        ),
+    ],
+)
+def test_tasks_pass_on_why_the_engine_did_not_start_tidying(
+    sandbox: "Sandbox", actor: str, reason: str
+) -> None:
+    tasks = TaskDatabase()
+    tasks.start("intermission", "feat/x", "codex", "fix the login bug", OWNER)
+    task = tasks.open_tasks()[0]
+    if actor == OWNER:
+        tasks.skip_tidy(task, OWNER)
+        tasks.complete(task, OWNER)
+    before = recorded(sandbox.database)
+
+    with pytest.raises(Failed) as failed:
+        tasks.start_tidy(task, actor)
+
+    assert str(failed.value) == reason
+    assert recorded(sandbox.database) == before
+
+
+def test_tasks_start_tidying_nothing_without_a_database(sandbox: "Sandbox") -> None:
+    with pytest.raises(Failed) as failed:
+        TaskDatabase().start_tidy(
             TaskRecord("intermission", "feat/x", "claude", "x", OWNER), OWNER
         )
 
@@ -2734,7 +2911,22 @@ CLOSE_TAB = ("close_tab", "tb9")
 READ = ("read", "t7")
 PRESS_ENTER = ("press_enter", "t7")
 WAIT = ("wait", "t7")
-PROMPT = ("prompt", "t7", SUMMARY)
+
+
+def on_screen(summary: str, name: str) -> str:
+    """Return ``summary`` as the user confirms it, with the line naming guide ``name``.
+
+    R10: the screen names the guide in one line; the agent gets it in full.
+    """
+    return f"{summary}\n{guide_title(name)}, sent to the agent with this summary"
+
+
+def to_agent(summary: str, name: str) -> str:
+    """Return what the agent gets first: ``summary``, a blank line, guide ``name``."""
+    return f"{summary}\n\n{guide(name)}"
+
+
+PROMPT = ("prompt", "t7", to_agent(SUMMARY, START_TASK))
 
 
 @dataclass
@@ -2775,6 +2967,8 @@ class World:
     started_agent: Agent = READY
     settled: list[Agent] = field(default_factory=lambda: [READY])
     project: Project = PROJECT
+    # The project of a space, by its id, in place of ``project``.
+    space_projects: dict[str, Project] = field(default_factory=dict)
     in_git: set[str] = field(default_factory=set)
     screens: list[str] = field(default_factory=list)
     interrupting: set[str] = field(default_factory=set)
@@ -2811,6 +3005,19 @@ class World:
             tasks=FakeTasks(self),
             advisors=FakeAdvisors(self),
             backlogs=FakeBacklogs(self),
+        )
+        return console
+
+    def tidying(self, request: str, *answers: str) -> "Script":
+        """Run /start-tidy with these answers and return its console."""
+        console = Script(*answers)
+        start_tidy.run(
+            request,
+            console,
+            spaces=FakeHerdr(self),
+            projects=FakeWorkbranch(self),
+            accounts=FakeGit(self),
+            tasks=FakeTasks(self),
         )
         return console
 
@@ -2886,7 +3093,7 @@ class FakeWorkbranch:
 
     def projects_of(self, spaces: Sequence[Space]) -> dict[str, Project]:
         return {
-            space.id: self.world.project
+            space.id: self.world.space_projects.get(space.id, self.world.project)
             for space in spaces
             if any(folder.is_relative_to(ROOT) for folder in space.folders)
         }
@@ -2944,6 +3151,13 @@ class FakeTasks:
     ) -> None:
         self.world.did("start", project, branch, agent, title, owner)
 
+    def start_tidy_task(
+        self, project: str, branch: str, agent: str, title: str, owner: str
+    ) -> None:
+        if "start_tidy_task" in self.world.failing:
+            raise Failed(f"Task '{project}:{branch}' already exists")
+        self.world.did("start_tidy_task", project, branch, agent, title, owner)
+
     def records_of(self, project: str) -> Sequence[TaskRecord]:
         """Return ``records``, then a task of ``OWNER`` for each branch in ``tasks``.
 
@@ -2967,6 +3181,14 @@ class FakeTasks:
         if "open_tasks" in self.world.failing:
             raise Failed("The database cannot be used: it follows another ontology")
         return self.world.open_records
+
+    def start_tidy(self, task: TaskRecord, owner: str) -> None:
+        if "start_tidy" in self.world.failing:
+            raise Failed("denied: The task is not started or tidying.")
+        self.world.did("start_tidy", task.key, owner)
+
+    def skip_tidy(self, task: TaskRecord, owner: str) -> None:
+        self.world.did("skip_tidy", task.key, owner)
 
     def complete(self, task: TaskRecord, owner: str) -> None:
         self.world.did("complete", task.key, owner)
@@ -3044,7 +3266,9 @@ def test_flow_shows_the_summary_before_it_asks_to_confirm() -> None:
 
     console = world.flow("  fix the login bug  ", "1", "1", "1", "n")
 
-    assert console.shown.index(SUMMARY) < console.shown.index("Start? [Y/n] ")
+    assert console.shown.index(on_screen(SUMMARY, START_TASK)) < console.shown.index(
+        "Start? [Y/n] "
+    )
     assert console.shown[-1] == "Cancelled."
     assert world.calls == []
 
@@ -3169,9 +3393,13 @@ def test_flow_resumes_the_started_task_of_its_owner_and_records_nothing() -> Non
     summary = resumed("check the tests too")
     assert "fix/b (task started)" in console.shown[2]
     assert "Anything to add? (Enter skips) " not in console.shown
-    assert summary in console.shown
+    assert on_screen(summary, START_TASK) in console.shown
     assert console.answers == []
-    assert world.calls == [RESUME_TAB, START_AGENT, ("prompt", "t7", summary)]
+    assert world.calls == [
+        RESUME_TAB,
+        START_AGENT,
+        ("prompt", "t7", to_agent(summary, START_TASK)),
+    ]
     assert console.shown[-1] == "Resumed Task intermission:fix/b with codex in octo."
 
 
@@ -3197,7 +3425,7 @@ def test_flow_asks_once_what_to_add_when_the_command_did_not_say(
     assert world.calls == [
         ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "claude"),
         START_AGENT,
-        ("prompt", "t7", resumed(note, agent="claude")),
+        ("prompt", "t7", to_agent(resumed(note, agent="claude"), START_TASK)),
     ]
 
 
@@ -3212,6 +3440,21 @@ def test_flow_asks_again_at_a_started_branch_someone_else_owns() -> None:
     ) in console.shown
     assert console.answers == []
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
+
+
+def test_flow_resumes_a_tidying_task_of_its_owner() -> None:
+    world = World(records=[replace(FIX_B_TASK, status="tidying", tidy="tidied")])
+
+    console = world.flow("more", "1", "2", "2", "")
+
+    assert "fix/b (task tidying)" in console.shown[2]
+    assert on_screen(resumed("more"), START_TASK) in console.shown
+    assert world.calls == [
+        RESUME_TAB,
+        START_AGENT,
+        ("prompt", "t7", to_agent(resumed("more"), START_TASK)),
+    ]
+    assert console.shown[-1] == "Resumed Task intermission:fix/b with codex in octo."
 
 
 def test_flow_refusing_to_resume_changes_nothing() -> None:
@@ -3254,9 +3497,13 @@ def test_flow_shows_the_tabs_that_already_work_in_the_folder_it_resumes_in() -> 
     summary = resumed(
         "more", tabs="fix/b in octo (working), shell in notes, 1 in octo (intermission)"
     )
-    assert summary in console.shown
+    assert on_screen(summary, START_TASK) in console.shown
     assert console.shown.count("Start? [Y/n] ") == 1
-    assert world.calls == [RESUME_TAB, START_AGENT, ("prompt", "t7", summary)]
+    assert world.calls == [
+        RESUME_TAB,
+        START_AGENT,
+        ("prompt", "t7", to_agent(summary, START_TASK)),
+    ]
 
 
 def test_flow_stops_before_the_summary_when_the_tabs_cannot_be_found() -> None:
@@ -3277,7 +3524,7 @@ def test_flow_does_not_resume_a_task_completed_while_the_user_confirmed() -> Non
 
     console = world.flow("more", "1", "2", "2", "")
 
-    assert resumed("more") in console.shown
+    assert on_screen(resumed("more"), START_TASK) in console.shown
     assert console.shown[-1] == (
         "Task intermission:fix/b is no longer started: nothing was resumed."
     )
@@ -3307,8 +3554,321 @@ def test_flow_presses_enter_for_a_blocked_agent_that_resumes_on_ack() -> None:
         READ,
         PRESS_ENTER,
         WAIT,
-        ("prompt", "t7", resumed("more")),
+        ("prompt", "t7", to_agent(resumed("more"), START_TASK)),
     ]
+
+
+TIDY_TAB = ("open_tab", "w1", str(ROOT / "fix-b"), "fix/b", "codex")
+RECORD_TIDY = ("start_tidy", "intermission:fix/b", OWNER)
+
+
+def tidied(request: str, agent: str = "codex", tabs: str = "none") -> str:
+    """Return the summary of tidying ``FIX_B_TASK`` where ``request`` says."""
+    return "\n".join(
+        [
+            "Action: start_tidy",
+            "Object: Task intermission:fix/b",
+            "Task: fix the login bug",
+            f"Request: {request}",
+            "Space: octo",
+            "Branch: fix/b",
+            f"Agent: {agent}",
+            f"Folder: {ROOT / 'fix-b'}",
+            f"Tabs: {tabs}",
+        ]
+    )
+
+
+def test_tidy_flow_starts_an_agent_records_the_tidying_and_sends_the_summary() -> None:
+    world = World(records=[FIX_B_TASK])
+
+    # Space octo, branch fix/b, codex, the confirmation.
+    console = world.tidying("add tests for the retry", "1", "2", "2", "")
+
+    summary = tidied("add tests for the retry")
+    assert (
+        "Branches of intermission (space octo):\n  1) feat/a\n  2) fix/b (task started)"
+        "\n  3) (new branch)"
+    ) in console.shown
+    assert on_screen(summary, TIDY) in console.shown
+    assert WHERE_QUESTION not in console.shown
+    assert console.answers == []
+    assert world.calls == [
+        TIDY_TAB,
+        START_AGENT,
+        RECORD_TIDY,
+        ("prompt", "t7", to_agent(summary, TIDY)),
+    ]
+    assert console.shown[-1] == (
+        "Started tidying Task intermission:fix/b with codex in octo."
+    )
+
+
+def test_tidy_flow_asks_where_to_tidy_until_it_is_said() -> None:
+    world = World(records=[FIX_B_TASK])
+
+    console = world.tidying("", "1", "2", "1", "  ", " the names ", "")
+
+    assert console.shown.count(WHERE_QUESTION) == 2
+    assert world.calls[-1] == (
+        "prompt",
+        "t7",
+        to_agent(tidied("the names", agent="claude"), TIDY),
+    )
+
+
+@pytest.mark.parametrize(
+    ("world", "reason"),
+    [
+        pytest.param(
+            World(records=[FIX_B_TASK], tasks={"feat/a": "completed"}),
+            "feat/a has a completed task: start new work on a new branch.",
+            id="completed",
+        ),
+        pytest.param(
+            World(records=[FIX_B_TASK], tasks={"feat/a": "skipped"}),
+            "feat/a skipped tidying: complete it with /complete-task.",
+            id="skipped",
+        ),
+        pytest.param(
+            World(
+                records=[
+                    FIX_B_TASK,
+                    replace(FIX_B_TASK, branch="feat/a", owner="lee@example.com"),
+                ]
+            ),
+            f"feat/a is owned by lee@example.com, not {OWNER}: "
+            "only its owner tidies its task.",
+            id="not-the-owner",
+        ),
+    ],
+)
+def test_tidy_flow_refuses_a_branch_it_cannot_tidy_and_asks_again(
+    world: World, reason: str
+) -> None:
+    console = world.tidying("the tests", "1", "1", "2", "2", "")
+
+    assert reason in console.shown
+    assert console.answers == []
+    assert world.calls[:3] == [TIDY_TAB, START_AGENT, RECORD_TIDY]
+
+
+NEW_TIDY_A_TAB = ("open_tab", "w1", str(ROOT / "feat-a"), "feat/a", "codex")
+
+
+def new_tidy(branch: str, folder: Path, new: bool = False) -> str:
+    """Return the summary of a new task on ``branch`` that starts by tidying."""
+    return "\n".join(
+        [
+            "Action: start_tidy_task",
+            f"Object: Task intermission:{branch}",
+            "Request: the names",
+            "Space: octo",
+            f"Branch: {branch}{' (new)' if new else ''}",
+            "Agent: codex",
+            f"Folder: {folder}",
+            "Tabs: none",
+        ]
+    )
+
+
+def test_tidy_flow_starts_a_new_tidying_task_on_a_branch_without_one() -> None:
+    world = World()
+
+    # The space, feat/a (no task), codex, the confirmation.
+    console = world.tidying("the names", "1", "1", "2", "")
+
+    assert "feat/a" in console.shown[2].splitlines()[1]
+    assert "(new branch)" in console.shown[2]
+    assert on_screen(new_tidy("feat/a", ROOT / "feat-a"), TIDY) in console.shown
+    assert world.calls == [
+        NEW_TIDY_A_TAB,
+        START_AGENT,
+        ("start_tidy_task", "intermission", "feat/a", "codex", "the names", OWNER),
+        ("prompt", "t7", to_agent(new_tidy("feat/a", ROOT / "feat-a"), TIDY)),
+    ]
+    assert console.shown[-1] == (
+        "Started tidying Task intermission:feat/a with codex in octo."
+    )
+
+
+def test_tidy_flow_makes_a_new_branch_then_starts_a_tidying_task_there() -> None:
+    world = World()
+
+    # The space, (new branch), feat, login, codex, the confirmation.
+    console = world.tidying("the names", "1", "3", "", "login", "2", "")
+
+    summary = new_tidy("feat/login", ROOT / "feat-login", new=True)
+    assert world.calls == [
+        ADD,
+        ("open_tab", "w1", str(ROOT / "feat-login"), "feat/login", "codex"),
+        START_AGENT,
+        ("start_tidy_task", "intermission", "feat/login", "codex", "the names", OWNER),
+        ("prompt", "t7", to_agent(summary, TIDY)),
+    ]
+    assert on_screen(summary, TIDY) in console.shown
+    assert console.shown[-1] == (
+        "Started tidying Task intermission:feat/login with codex in octo."
+    )
+
+
+def test_tidy_flow_records_nothing_when_the_new_branch_is_not_made() -> None:
+    world = World(failing={"add"})
+
+    console = world.tidying("the names", "1", "3", "", "login", "2", "")
+
+    assert world.calls == [ADD]
+    assert console.shown[-1] == "Creating feat/login failed: add failed"
+
+
+def test_tidy_flow_closes_the_tab_when_the_new_task_is_not_recorded() -> None:
+    world = World(failing={"start_tidy_task"})
+
+    console = world.tidying("the names", "1", "1", "2", "")
+
+    assert world.calls == [NEW_TIDY_A_TAB, START_AGENT, ("close_tab", "tb9")]
+    assert console.shown[-1] == (
+        "Tidying was not recorded: Task 'intermission:feat/a' already exists"
+    )
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param(("1", "1", "2", "n"), id="refused"),
+        pytest.param(("1", "3", "", "login", "2", "n"), id="refused-new-branch"),
+    ],
+)
+def test_tidy_flow_of_a_new_task_changes_nothing_before_the_confirmation(
+    answers: tuple[str, ...],
+) -> None:
+    world = World()
+
+    console = world.tidying("the names", *answers)
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+def test_tidy_flow_refusing_to_start_changes_nothing() -> None:
+    world = World(records=[FIX_B_TASK])
+
+    console = world.tidying("the tests", "1", "2", "2", "n")
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+@pytest.mark.parametrize(
+    ("world", "reason"),
+    [
+        (World(no_herdr="herdr is missing"), "herdr is missing"),
+        (
+            World(records=[FIX_B_TASK], failing={"records_of"}),
+            "The database cannot be used: it follows another ontology",
+        ),
+        (
+            World(records=[FIX_B_TASK], email_set=None),
+            f"git has no user.email in {ROOT / '_base' / 'intermission'}: "
+            "set it to own the task.",
+        ),
+    ],
+)
+def test_tidy_flow_stops_before_the_summary_with_a_reason(
+    world: World, reason: str
+) -> None:
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    assert console.shown[-1] == reason
+    assert "Start? [Y/n] " not in console.shown
+    assert world.calls == []
+
+
+def test_tidy_flow_stops_before_the_summary_when_the_tabs_cannot_be_found() -> None:
+    world = World(records=[FIX_B_TASK], failing={"tabs_in"})
+
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    assert console.shown[-1] == "hc: the terminals cannot be read"
+    assert "Start? [Y/n] " not in console.shown
+    assert world.calls == []
+
+
+def test_tidy_flow_shows_the_tabs_that_already_work_in_the_task_folder() -> None:
+    tabs = [
+        FoundTab("tb1", "fix/b", "octo", working=True, own=False),
+        FoundTab("tb3", "1", "octo", working=False, own=True),
+    ]
+    world = World(records=[FIX_B_TASK], tabs=tabs)
+
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    summary = tidied(
+        "the tests", tabs="fix/b in octo (working), 1 in octo (intermission)"
+    )
+    assert on_screen(summary, TIDY) in console.shown
+    assert CLOSE_TAB not in world.calls
+
+
+def test_tidy_flow_closes_the_tab_when_the_agent_does_not_start() -> None:
+    world = World(records=[FIX_B_TASK], failing={"start_agent"})
+
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    assert world.calls == [TIDY_TAB, START_AGENT, CLOSE_TAB]
+    assert console.shown[-1] == "codex did not start: start_agent failed"
+
+
+def test_tidy_flow_closes_the_tab_when_the_tidying_is_not_recorded() -> None:
+    world = World(records=[FIX_B_TASK], failing={"start_tidy"})
+
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    assert world.calls == [TIDY_TAB, START_AGENT, CLOSE_TAB]
+    assert console.shown[-1] == (
+        "Tidying was not recorded: denied: The task is not started or tidying."
+    )
+
+
+def test_tidy_flow_ctrl_c_while_the_agent_starts_closes_the_tab() -> None:
+    world = World(records=[FIX_B_TASK], interrupting={"start_agent"})
+
+    with pytest.raises(KeyboardInterrupt):
+        world.tidying("the tests", "1", "2", "2", "")
+
+    assert world.calls == [TIDY_TAB, START_AGENT, CLOSE_TAB]
+
+
+@pytest.mark.parametrize("status", ["completed", "skipped"])
+def test_tidy_flow_does_not_tidy_a_task_closed_while_the_user_confirmed(
+    status: str,
+) -> None:
+    world = World(
+        records=[FIX_B_TASK], records_later=[replace(FIX_B_TASK, status=status)]
+    )
+
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    assert console.shown[-1] == (
+        "Task intermission:fix/b is no longer open: tidying was not started."
+        if status == "completed"
+        else "Task intermission:fix/b skipped tidying: tidying was not started."
+    )
+    assert world.calls == []
+
+
+def test_tidy_flow_shows_the_summary_it_could_not_send() -> None:
+    world = World(records=[FIX_B_TASK], failing={"prompt"})
+
+    console = world.tidying("the tests", "1", "2", "2", "")
+
+    summary = tidied("the tests")
+    assert "The summary was not sent to t7: prompt failed" in console.shown
+    assert console.shown[-2:] == [
+        to_agent(summary, TIDY),
+        "Started tidying Task intermission:fix/b with codex in octo.",
+    ]
+    assert world.calls[:3] == [TIDY_TAB, START_AGENT, RECORD_TIDY]
 
 
 def test_flow_marks_a_completed_branch_and_asks_for_another() -> None:
@@ -3478,7 +4038,7 @@ def test_flow_shows_the_summary_in_full_when_it_cannot_be_sent() -> None:
     after = console.shown[console.shown.index("Start? [Y/n] ") + 1 :]
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
     assert any("prompt failed" in line for line in after)
-    assert SUMMARY in after
+    assert to_agent(SUMMARY, START_TASK) in after
     assert "intermission:feat/a" in console.shown[-1]
 
 
@@ -3535,7 +4095,7 @@ def test_flow_sends_no_key_without_an_ack_and_shows_the_summary(
 
     after = console.shown[console.shown.index(QUESTION) + 1 :]
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, READ]
-    assert SUMMARY in after
+    assert to_agent(SUMMARY, START_TASK) in after
     assert "intermission:feat/a" in console.shown[-1]
 
 
@@ -3557,7 +4117,7 @@ def test_flow_shows_the_summary_when_a_blocked_agent_cannot_be_helped(
     after = console.shown[console.shown.index("Start? [Y/n] ") + 1 :]
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, *calls]
     assert any(f"{failing} failed" in line for line in after)
-    assert SUMMARY in after
+    assert to_agent(SUMMARY, START_TASK) in after
     assert "intermission:feat/a" in console.shown[-1]
 
 
@@ -3651,9 +4211,9 @@ def changes(sandbox: "Sandbox") -> list[list[str]]:
     return [call for call in sandbox.calls() if tuple(call[:2]) not in READ_ONLY]
 
 
-def sent(summary: str) -> list[str]:
-    """Return the call that sends the summary to the agent as one message."""
-    return ["hc", "send", AGENT, summary]
+def sent(summary: str, name: str) -> list[str]:
+    """Return the call that sends the summary and guide ``name`` as one message."""
+    return ["hc", "send", AGENT, to_agent(summary, name)]
 
 
 def summary_of(root: Path, request: str = "로그인 버그") -> str:
@@ -3717,8 +4277,8 @@ def test_e2e_start_task_starts_the_agent_and_records_the_task(
     done = run_intermission(sandbox, "/start-task   로그인 버그  \n1\n1\n1\n\n")
 
     assert_ended_cleanly(done)
-    assert summary + "\nStart? [Y/n] " in done.stdout
-    assert changes(sandbox) == [tab_created(root), sent(summary)]
+    assert on_screen(summary, START_TASK) + "\nStart? [Y/n] " in done.stdout
+    assert changes(sandbox) == [tab_created(root), sent(summary, START_TASK)]
     [task] = recorded(sandbox.database)
     assert task["task_id"] == "intermission:feat/a"
     assert task["project"] == "intermission"
@@ -3758,7 +4318,7 @@ def test_e2e_start_task_alone_asks_what_the_agent_should_do(
 
     assert_ended_cleanly(done)
     assert done.stdout.count("What should the agent do? ") == 2
-    assert changes(sandbox)[-1] == sent(summary_of(root))
+    assert changes(sandbox)[-1] == sent(summary_of(root), START_TASK)
     [task] = recorded(sandbox.database)
     assert task["title"] == "로그인 버그"
 
@@ -3803,14 +4363,94 @@ def test_e2e_started_branch_is_resumed_by_its_owner_and_records_nothing(
     assert "(task started)" not in first.stdout
     assert_ended_cleanly(again)
     assert "feat/a (task started)" in again.stdout
-    assert summary + "\nStart? [Y/n] " in again.stdout
+    assert on_screen(summary, START_TASK) + "\nStart? [Y/n] " in again.stdout
     assert changes(sandbox)[calls:] == [
         tab_created(root, "feat-a", "feat/a", "codex"),
-        sent(summary),
+        sent(summary, START_TASK),
     ]
     assert recorded(sandbox.database) == before
     assert (
         last_line(again) == "[+] Resumed Task intermission:feat/a with codex in octo."
+    )
+
+
+def test_e2e_start_tidy_records_the_tidying_and_sends_the_summary(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
+    app_lists(
+        sandbox,
+        app_space(
+            "w1",
+            "octo",
+            tmp_path / "elsewhere",
+            ("tb1", ["t1"], "1"),
+            ("tb8", ["t8"], "feat/a"),
+        ),
+        app_space("w2", "notes", tmp_path / "notes", ("tb2", ["t2"])),
+    )
+    hc_shows(sandbox, "t8", root / "feat-a", status="idle")
+    calls = len(changes(sandbox))
+    summary = "\n".join(
+        [
+            "Action: start_tidy",
+            "Object: Task intermission:feat/a",
+            "Task: 로그인 버그",
+            "Request: 테스트 보강",
+            "Space: octo",
+            "Branch: feat/a",
+            "Agent: codex",
+            f"Folder: {root / 'feat-a'}",
+            "Tabs: 1 in octo (intermission), feat/a in octo",
+        ]
+    )
+
+    # Space octo, branch feat/a, codex, the confirmation.
+    done = run_intermission(sandbox, "/start-tidy 테스트 보강\n1\n1\n2\n\n")
+
+    assert_ended_cleanly(done)
+    assert "feat/a (task started)" in done.stdout
+    assert on_screen(summary, TIDY) + "\nStart? [Y/n] " in done.stdout
+    assert changes(sandbox)[calls:] == [
+        tab_created(root, "feat-a", "feat/a", "codex"),
+        sent(summary, TIDY),
+    ]
+    assert [(task["status"], task["tidy"]) for task in recorded(sandbox.database)] == [
+        ("tidying", "tidied")
+    ]
+    assert last_line(done) == (
+        "[+] Started tidying Task intermission:feat/a with codex in octo."
+    )
+
+
+def test_e2e_start_tidy_on_a_branch_without_a_task_starts_a_tidying_task(
+    sandbox: "Sandbox", tmp_path: Path
+) -> None:
+    root = a_space_on_a_project(sandbox, tmp_path)
+    agent_starts(sandbox)
+    assert not sandbox.database.exists()
+
+    # Space octo, branch feat/a (no task yet), codex, the confirmation.
+    done = run_intermission(sandbox, "/start-tidy 테스트 보강\n1\n1\n2\n\n")
+
+    assert_ended_cleanly(done)
+    assert "  3) (new branch)" in done.stdout
+    assert "Action: start_tidy_task\nObject: Task intermission:feat/a\n" in done.stdout
+    assert "Request: 테스트 보강\n" in done.stdout
+    first = changes(sandbox)[0]
+    assert first == tab_created(root, "feat-a", "feat/a", "codex")
+    assert "Action: start_tidy_task" in str(changes(sandbox)[-1])
+    [task] = recorded(sandbox.database)
+    assert (task["task_id"], task["title"], task["status"], task["tidy"]) == (
+        "intermission:feat/a",
+        "테스트 보강",
+        "tidying",
+        "tidied",
+    )
+    assert last_line(done) == (
+        "[+] Started tidying Task intermission:feat/a with codex in octo."
     )
 
 
@@ -3861,7 +4501,7 @@ def the_agent_tab_is_listed(sandbox: "Sandbox", tmp_path: Path, root: Path) -> N
     hc_shows(sandbox, AGENT, root / "feat-a", status="working")
 
 
-def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
+def test_e2e_complete_task_skips_tidying_records_it_and_closes_the_tab(
     sandbox: "Sandbox", tmp_path: Path
 ) -> None:
     root = a_space_on_a_project(sandbox, tmp_path)
@@ -3870,7 +4510,7 @@ def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
     the_agent_tab_is_listed(sandbox, tmp_path, root)
     summary = "\n".join(
         [
-            "Action: complete_task",
+            "Action: skip_tidy, complete_task",
             "Object: Task intermission:feat/a",
             "Request: 로그인 버그",
             "Agent: claude",
@@ -3879,10 +4519,16 @@ def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
         ]
     )
 
-    done = run_intermission(sandbox, "/complete-task\n1\n\n")
+    # The task, skip tidying, the confirmation.
+    done = run_intermission(sandbox, "/complete-task\n1\n2\n\n")
 
     assert_ended_cleanly(done)
-    assert "Started tasks:\n  1) intermission:feat/a — 로그인 버그\n" in done.stdout
+    assert "Open tasks:\n  1) intermission:feat/a — 로그인 버그\n" in done.stdout
+    assert (
+        "Tidy up so the next change is easier? (tidy)\n"
+        "  1) tidy  Have an agent tidy it now; the task stays open.\n"
+        "  2) skip  Complete it without tidying this time.\n"
+    ) in done.stdout
     assert summary + "\nComplete? [Y/n] " in done.stdout
     assert (
         "[*] intermission runs in 1 in octo: close it yourself when you are done."
@@ -3890,12 +4536,13 @@ def test_e2e_complete_task_records_it_and_closes_the_tab_of_its_agent(
     )
     assert last_line(done) == "[+] Completed Task intermission:feat/a."
     [task] = recorded(sandbox.database)
-    assert (task["task_id"], task["status"], task["title"], task["owner"]) == (
-        "intermission:feat/a",
-        "completed",
-        "로그인 버그",
-        OWNER,
-    )
+    assert (
+        task["task_id"],
+        task["status"],
+        task["tidy"],
+        task["title"],
+        task["owner"],
+    ) == ("intermission:feat/a", "completed", "skipped", "로그인 버그", OWNER)
     assert changes(sandbox)[-1] == CLOSE_TAB_CALL
     assert [
         "herdr-app",
@@ -3915,7 +4562,7 @@ def test_e2e_completed_branch_is_marked_and_cannot_be_started_again(
     agent_starts(sandbox)
     run_intermission(sandbox, "/start-task 로그인 버그\n1\n1\n1\n\n")
     the_agent_tab_is_listed(sandbox, tmp_path, root)
-    run_intermission(sandbox, "/complete-task\n1\n\n")
+    run_intermission(sandbox, "/complete-task\n1\n2\n\n")
     calls = len(changes(sandbox))
 
     again = run_intermission(sandbox, "/start-task 다시\n1\n1\n")
@@ -3938,7 +4585,7 @@ def test_e2e_refusing_to_complete_changes_nothing(
     the_agent_tab_is_listed(sandbox, tmp_path, root)
     calls = len(changes(sandbox))
 
-    done = run_intermission(sandbox, "/complete-task\n1\n" + refusal)
+    done = run_intermission(sandbox, "/complete-task\n1\n2\n" + refusal)
 
     assert_ended_cleanly(done)
     assert last_line(done).removeprefix("Complete? [Y/n] ") == "[-] Cancelled."
@@ -3954,7 +4601,7 @@ def test_e2e_complete_task_without_a_task_creates_no_database(
     done = run_intermission(sandbox, "/complete-task\n")
 
     assert_ended_cleanly(done)
-    assert done.stdout == "> [-] No task is started.\n> \n"
+    assert done.stdout == "> [-] No task is open.\n> \n"
     assert changes(sandbox) == []
     assert not sandbox.database.exists()
 
@@ -4074,7 +4721,7 @@ def test_e2e_blocked_agent_gets_enter_on_ack_and_then_the_summary(
     assert changes(sandbox) == [
         tab_created(root),
         ["hc", "keys", AGENT, "enter"],
-        sent(summary_of(root)),
+        sent(summary_of(root), START_TASK),
     ]
     asked = [call[1:3] for call in sandbox.calls() if call[0] == "hc"]
     assert asked == [
@@ -4532,11 +5179,11 @@ def test_e2e_start_task_on_a_new_branch_makes_it_then_starts_there(
     done = run_intermission(sandbox, f"/start-task 로그인 버그\n1\n3\n{typed}1\n\n")
 
     assert_ended_cleanly(done)
-    assert summary + "\nStart? [Y/n] " in done.stdout
+    assert on_screen(summary, START_TASK) + "\nStart? [Y/n] " in done.stdout
     assert changes(sandbox) == [
         ["workbranch", "add", folder],
         tab_created(root, folder, branch),
-        sent(summary),
+        sent(summary, START_TASK),
     ]
     adding = [call[:2] for call in sandbox.calls()].index(["workbranch", "add"])
     assert sandbox.folders()[adding] == root
@@ -4571,7 +5218,7 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     done = run_intermission(sandbox, "/start-task\n1\n3\n1\n1\n\n")
 
     assert_ended_cleanly(done)
-    assert summary + "\nStart? [Y/n] " in done.stdout
+    assert on_screen(summary, START_TASK) + "\nStart? [Y/n] " in done.stdout
     asked = [call for call in sandbox.calls() if call[0] == "claude"]
     assert len(asked) == 1
     assert asked[0][asked[0].index("--tools") + 1] == "Read,Grep,Glob"
@@ -4580,7 +5227,7 @@ def test_e2e_start_task_starts_the_work_claude_suggests(
     assert [call for call in changes(sandbox) if call[0] != "claude"] == [
         ["workbranch", "add", "fix-login-retry"],
         tab_created(root, "fix-login-retry", "fix/login-retry"),
-        sent(summary),
+        sent(summary, START_TASK),
     ]
     [task] = recorded(sandbox.database)
     assert task["task_id"] == "intermission:fix/login-retry"
@@ -4628,7 +5275,7 @@ def test_e2e_start_task_starts_the_work_shaped_with_claude(
     assert [call for call in changes(sandbox) if call[0] != "claude"] == [
         ["workbranch", "add", "fix-login-retry"],
         tab_created(root, "fix-login-retry", "fix/login-retry"),
-        sent(summary),
+        sent(summary, START_TASK),
     ]
     [task] = recorded(sandbox.database)
     assert task["task_id"] == "intermission:fix/login-retry"
@@ -4875,7 +5522,10 @@ def test_git_new_branch_name_in_another_repository_is_a_problem(
 
 # The /complete-task flow, on the same stand-ins.
 
-TASK_A = TaskRecord("intermission", "feat/a", "claude", "fix the login bug", OWNER)
+# A task that was tidied: completing it asks nothing about tidying.
+TASK_A = TaskRecord(
+    "intermission", "feat/a", "claude", "fix the login bug", OWNER, "tidying", "tidied"
+)
 TASK_C = TaskRecord("intermission", "feat/c", "codex", "gone", OWNER)
 AGENT_TAB = FoundTab("tb1", "feat/a", "octo", working=False, own=False)
 COMPLETE = ("complete", "intermission:feat/a", OWNER)
@@ -4901,13 +5551,13 @@ def test_complete_flow_records_the_task_then_closes_its_tab() -> None:
     assert console.answers == []
 
 
-def test_complete_flow_lists_the_started_tasks_and_shows_the_summary() -> None:
+def test_complete_flow_lists_the_open_tasks_and_shows_the_summary() -> None:
     world = World(open_records=[TASK_A, TASK_C], tabs=[AGENT_TAB])
 
     console = world.completing("1", "")
 
     assert console.shown[:4] == [
-        "Started tasks:\n  1) intermission:feat/a — fix the login bug\n"
+        "Open tasks:\n  1) intermission:feat/a — fix the login bug (tidying)\n"
         "  2) intermission:feat/c — gone",
         "Choose [1-2]: ",
         COMPLETE_SUMMARY,
@@ -4939,7 +5589,7 @@ def test_complete_flow_without_a_started_task_is_a_reason() -> None:
 
     console = world.completing("1", "")
 
-    assert console.shown == ["No task is started."]
+    assert console.shown == ["No task is open."]
     assert world.calls == []
 
 
@@ -5003,7 +5653,7 @@ def test_complete_flow_without_a_tab_still_completes_the_task() -> None:
 
 
 def test_complete_flow_of_a_branch_without_a_folder_closes_no_tab() -> None:
-    world = World(open_records=[TASK_C], tabs=[AGENT_TAB])
+    world = World(open_records=[replace(TASK_C, status="tidying")], tabs=[AGENT_TAB])
 
     console = world.completing("1", "")
 
@@ -5160,7 +5810,7 @@ def test_flow_on_a_screen_is_answered_with_the_arrows_and_enter() -> None:
 
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
     assert any("choose a space that works in a folder of one" in s for s in shown)
-    assert SUMMARY in shown
+    assert on_screen(SUMMARY, START_TASK) in shown
 
 
 @pytest.mark.parametrize(
@@ -5241,7 +5891,7 @@ def test_flow_starts_the_suggested_work_on_its_new_branch() -> None:
             "Evidence: docs/intents/AUTH001.md, src/login.py",
         ]
     )
-    assert summary in console.shown
+    assert on_screen(summary, START_TASK) in console.shown
     assert not any(line.startswith("Branches of") for line in lines(console))
     assert not any(line.startswith("Name of the new branch") for line in lines(console))
     assert console.shown.count("Agents:\n  1) claude\n  2) codex\n  3) grok") == 1
@@ -5257,7 +5907,7 @@ def test_flow_starts_the_suggested_work_on_its_new_branch() -> None:
             "Retry the login when the token expired",
             OWNER,
         ),
-        ("prompt", "t7", summary),
+        ("prompt", "t7", to_agent(summary, START_TASK)),
     ]
 
 
@@ -5517,6 +6167,123 @@ def test_flow_ends_the_wait_when_the_agent_fails() -> None:
     ]
 
 
+STARTED_A = replace(TASK_A, status="started", tidy=None)
+TIDY_A_TAB = ("open_tab", "w1", str(ROOT / "feat-a"), "feat/a", "codex")
+
+
+def test_complete_flow_asks_to_tidy_a_started_task_and_tidies_it_first() -> None:
+    world = World(open_records=[STARTED_A], records=[STARTED_A], tabs=[AGENT_TAB])
+
+    # The task, tidy, space octo, codex, where to tidy, the confirmation.
+    console = world.completing("1", "1", "1", "2", "the names", "")
+
+    question = console.shown[console.shown.index("Choose [1]: ") + 1 :][0]
+    assert question == (
+        "Tidy up so the next change is easier? (tidy)\n"
+        "  1) tidy  Have an agent tidy it now; the task stays open.\n"
+        "  2) skip  Complete it without tidying this time."
+    )
+    assert not any("Branches of" in line for line in console.shown)
+    summary = "\n".join(
+        [
+            "Action: start_tidy",
+            "Object: Task intermission:feat/a",
+            "Task: fix the login bug",
+            "Request: the names",
+            "Space: octo",
+            "Branch: feat/a",
+            "Agent: codex",
+            f"Folder: {ROOT / 'feat-a'}",
+            "Tabs: feat/a in octo",
+        ]
+    )
+    assert world.calls == [
+        TIDY_A_TAB,
+        START_AGENT,
+        ("start_tidy", "intermission:feat/a", OWNER),
+        ("prompt", "t7", to_agent(summary, TIDY)),
+    ]
+    assert "Complete? [Y/n] " not in console.shown
+    assert console.shown[-1] == (
+        "Started tidying Task intermission:feat/a with codex in octo."
+    )
+
+
+def test_complete_flow_tidies_only_in_a_space_of_the_task_project() -> None:
+    other = replace(PROJECT, name="notes")
+    octo2 = Space("w3", "octo2", (ROOT,))
+    world = World(
+        open_records=[STARTED_A],
+        records=[STARTED_A],
+        spaces_listed=(octo2, OCTO),
+        space_projects={"w3": other},
+    )
+
+    console = world.completing("1", "1", "1", "2", "2", "the names", "")
+
+    assert "notes is not the project of Task intermission:feat/a." in console.shown
+    assert world.calls[0] == TIDY_A_TAB
+
+
+def test_complete_flow_skips_tidying_then_completes_and_closes_the_tab() -> None:
+    world = World(open_records=[STARTED_A], tabs=[AGENT_TAB])
+
+    console = world.completing("1", "2", "")
+
+    assert (
+        COMPLETE_SUMMARY.replace(
+            "Action: complete_task", "Action: skip_tidy, complete_task"
+        )
+        in console.shown
+    )
+    assert world.calls == [
+        ("skip_tidy", "intermission:feat/a", OWNER),
+        COMPLETE,
+        ("close_tab", "tb1"),
+    ]
+    assert console.shown[-1] == "Completed Task intermission:feat/a."
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param(("1",), id="leaving-the-tidy-question"),
+        pytest.param(("1", "2", "n"), id="refusing-after-skip"),
+        pytest.param(("1", "1", "1", "2", "the names", "n"), id="refusing-the-tidy"),
+    ],
+)
+def test_complete_flow_that_is_cancelled_around_tidying_changes_nothing(
+    answers: tuple[str, ...],
+) -> None:
+    world = World(open_records=[STARTED_A], records=[STARTED_A], tabs=[AGENT_TAB])
+
+    console = world.completing(*answers)
+
+    assert console.shown[-1] == "Cancelled."
+    assert world.calls == []
+
+
+def test_complete_flow_leaves_a_skipped_task_open_when_it_is_not_completed() -> None:
+    world = World(open_records=[STARTED_A], tabs=[AGENT_TAB], failing={"complete"})
+
+    console = world.completing("1", "2", "")
+
+    assert world.calls == [("skip_tidy", "intermission:feat/a", OWNER), COMPLETE]
+    assert console.shown[-1] == "The task was not completed: complete failed"
+
+
+def test_complete_flow_completes_a_skipped_task_without_asking_to_tidy() -> None:
+    world = World(
+        open_records=[replace(STARTED_A, status="skipped", tidy="skipped")],
+        tabs=[AGENT_TAB],
+    )
+
+    console = world.completing("1", "")
+
+    assert not any(TIDY_QUESTION in line for line in console.shown)
+    assert world.calls == [COMPLETE, ("close_tab", "tb1")]
+
+
 def test_complete_flow_marks_its_end_as_good() -> None:
     world = World(open_records=[TASK_A], tabs=[AGENT_TAB])
 
@@ -5609,7 +6376,7 @@ def test_flow_starts_each_piece_of_shaped_work_on_its_own_new_branch() -> None:
 
     retry = shaped_summary(RETRY, RETRY_BRANCH, "codex")
     audit = shaped_summary(AUDIT, AUDIT_BRANCH, "codex")
-    assert f"{retry}\n\n{audit}" in console.shown
+    assert on_screen(f"{retry}\n\n{audit}", START_TASK) in console.shown
     assert "Agent to do the work:\n  1) claude\n  2) codex\n  3) grok" in console.shown
     assert "Start 2 tasks? [Y/n] " in console.shown
     assert world.calls == [
@@ -5617,12 +6384,12 @@ def test_flow_starts_each_piece_of_shaped_work_on_its_own_new_branch() -> None:
         ("open_tab", "w1", str(RETRY_BRANCH.folder), RETRY_BRANCH.name, "codex"),
         START_AGENT,
         ("start", "intermission", RETRY_BRANCH.name, "codex", RETRY.title, OWNER),
-        ("prompt", "t7", retry),
+        ("prompt", "t7", to_agent(retry, START_TASK)),
         ("add", "intermission", AUDIT_BRANCH.name, str(AUDIT_BRANCH.folder)),
         ("open_tab", "w1", str(AUDIT_BRANCH.folder), AUDIT_BRANCH.name, "codex"),
         START_AGENT,
         ("start", "intermission", AUDIT_BRANCH.name, "codex", AUDIT.title, OWNER),
-        ("prompt", "t7", audit),
+        ("prompt", "t7", to_agent(audit, START_TASK)),
     ]
     assert (
         console.shown[-1]
@@ -5851,3 +6618,28 @@ def test_flow_a_summary_that_could_not_be_sent_does_not_stop_the_rest() -> None:
         line.startswith("The summary was not sent to ") and line.endswith(": hc: gone")
         for line in console.shown
     )
+
+
+# Guides: what an agent is told about the meaning of its work.
+
+
+def test_guide_of_starting_a_task_says_features_burn_futures() -> None:
+    text = guide(START_TASK)
+
+    assert guide_title(START_TASK) == "Guide: starting a task (intermission)"
+    assert "features plus its futures" in text
+    assert "Every feature burns some futures" in text
+    assert not text.endswith("\n")
+
+
+def test_guide_of_tidying_says_behaviour_stays_the_same() -> None:
+    text = guide(TIDY)
+
+    assert guide_title(TIDY) == "Guide: tidying (intermission)"
+    assert "rest between the notes" in text
+    assert "Do not change what the software does" in text
+
+
+def test_guide_that_does_not_exist_is_an_error() -> None:
+    with pytest.raises(FileNotFoundError):
+        guide("nothing")
