@@ -123,7 +123,9 @@ class TaskDatabase:
     def open_tasks(self) -> list[TaskRecord]:
         """Return the tasks that are not completed yet, by their keys.
 
-        A database that does not exist yet has no task, and is not created.
+        They are read in one query, so a task whose status changes meanwhile
+        is returned once. A database that does not exist yet has no task, and
+        is not created.
         """
         database = _existing()
         if database is None:
@@ -131,8 +133,8 @@ class TaskDatabase:
         with _opened(database) as engine:
             tasks = [
                 task
-                for status in OPEN_STATUSES
-                for task in engine.query("Task", where={"status": status}, limit=None)
+                for task in engine.query("Task", limit=None)
+                if task["status"] in OPEN_STATUSES
             ]
         return [_record(task) for task in sorted(tasks, key=lambda t: t["task_id"])]
 

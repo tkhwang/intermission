@@ -31,7 +31,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
      | `Get suggestions` | `An agent reads the backlog and code and suggests work.` | "제안받기" 절 |
 
      할 일을 썼으면 묻지 않고 3번으로 간다.
-3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: `(task started)`, `(task tidying)`, `(task completed)` 처럼 Task 의 `status` 다. completed branch 를 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다. 열린 Task (completed 가 아닌 Task: started, tidying) 의 branch 는 그 Task 의 owner 가 고르면 "이어서 시작하기" 절로 가고, owner 가 아니면 `<branch> is owned by <owner>, not <email>: only its owner resumes its task.` 를 보이고 다시 묻는다.
+3. **branch**: 제목 `Branches of <project> (space <space 이름>):` 아래에 project 의 task 폴더마다 첫 repo 의 branch 를 보이고 끝에 `(new branch)` 를 둔다. base worktree (`_base`) 는 목록에 없다. Task 가 있는 branch 에는 그 상태를 붙인다: `(task started)`, `(task tidying)`, `(task completed)` 처럼 Task 의 `status` 다. completed branch 를 고르면 `<branch> has a completed task: start new work on a new branch.` 를 보이고 다시 묻는다. 한 branch 의 Task 는 하나뿐이라 끝낸 branch 로는 다시 시작하지 않는다. 정리를 건너뛴 Task (skipped) 의 branch 를 고르면 `<branch> skipped tidying: complete it with /complete-task.` 를 보이고 다시 묻는다. 그 Task 는 `/complete-task` 로 끝낸다. 이어서 할 수 있는 Task (started, tidying) 의 branch 는 그 Task 의 owner 가 고르면 "이어서 시작하기" 절로 가고, owner 가 아니면 `<branch> is owned by <owner>, not <email>: only its owner resumes its task.` 를 보이고 다시 묻는다.
 4. **새 branch** (아래 절): type 과 이름을 묻고 만들 branch 와 폴더를 정한다.
 5. **agent**: `claude`, `codex`, `grok` (ontology 의 `start_task` `agent` 값) 가운데 고른다.
 6. **설명**: 명령 뒤에 쓴 글이다. 없으면 `What should the agent do? ` 로 묻고, 비었거나 공백뿐이면 다시 묻는다.
@@ -61,7 +61,7 @@ message 창의 `/start-task [할 일]` 은 workbranch project 의 branch 하나�
 
 ## 이어서 시작하기
 
-branch 목록에서 사용자가 owner 인 열린 Task (started, tidying) 의 branch 를 고르면, 그 Task 를 이어서 시작한다. 쓰던 tab 을 닫았거나 같은 branch 에 agent 를 하나 더 붙일 때 쓴다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
+branch 목록에서 사용자가 owner 인 started·tidying Task 의 branch 를 고르면, 그 Task 를 이어서 시작한다. 쓰던 tab 을 닫았거나 같은 branch 에 agent 를 하나 더 붙일 때 쓴다. 고르기와 확인까지 아무것도 바꾸지 않는 것은 위 흐름과 같다.
 
 1. **agent**: 위 흐름의 5번과 같이 고른다. Task 의 agent 와 달라도 된다.
 2. **덧붙일 말**: 명령 뒤에 쓴 글이다. 없으면 `Anything to add? (Enter skips) ` 로 한 번 묻고, 비었거나 공백뿐이면 덧붙일 말이 없다. 다시 묻지 않는다.
@@ -82,7 +82,7 @@ branch 목록에서 사용자가 owner 인 열린 Task (started, tidying) 의 br
 
    agent 가 일하는 중인 tab 에는 ` (working)`, intermission 이 도는 tab 에는 ` (intermission)` 가 붙는다. 이어서 시작하기는 tab 을 닫지 않는다.
 
-그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다. 확인을 기다리는 사이 Task 가 끝났을 수 있으므로, tab 을 열기 전에 Task 를 다시 읽는다. completed 가 되었으면 `Task <key> is no longer started: nothing was resumed.` 를, 다시 읽기가 실패하면 그 이유를 보이고 아무것도 바꾸지 않는다.
+그다음은 위 흐름의 "확인하면" 과 같되, branch 를 만들지 않고 Task 를 기록하지 않는다. `resume_task` 는 ontology 의 action 이 아니다: Task 는 처음 시작한 그대로이고 (`agent` 도 처음 고른 agent 로 남는다), 이어서 시작한 일은 DB 에 남지 않는다. agent 가 시작하지 못하거나 기다리는 동안 Ctrl+C 를 누르면 tab 을 닫는 것도 같다. 확인을 기다리는 사이 Task 가 끝났을 수 있으므로, tab 을 열기 전에 Task 를 다시 읽는다. completed 가 되었으면 `Task <key> is no longer started: nothing was resumed.` 를, skipped 가 되었으면 `Task <key> skipped tidying: nothing was resumed.` 를, 다시 읽기가 실패하면 그 이유를 보이고 아무것도 바꾸지 않는다.
 
 ## 제안받기
 
@@ -96,7 +96,7 @@ branch 목록에서 사용자가 owner 인 열린 Task (started, tidying) 의 br
    - **답변 언어**: 설정의 답변 언어 (`docs/specs/core/settings.md`) 가 English 이면 prompt 는 언어를 말하지 않는다 (설정이 생기기 전과 같다). 그 밖의 언어면 출력 형식 설명 바로 뒤에 `Write the title and the why in <언어의 영어 이름>. Keep the type, the name and the evidence as described above.` 한 줄을 더한다 (한국어는 `Korean`). JSON Schema 와 type·name·evidence 의 꼴은 언어와 상관없다. 설정은 `/start-task` 를 시작할 때 읽고, 쓸 수 없으면 그 이유 한 줄을 space 고르기 앞에 보인 뒤 English 로 묻는다. claude 와 codex 가 같은 prompt 를 받는다.
 4. **거르기**: 제안의 type 과 이름이 정하는 branch 가 이미 Task (started 또는 completed) 를 가진 branch 면 그 제안을 뺀다. Task 가 있는 branch 는 폴더도 있으므로, branch·폴더가 이미 있는지와 상관없이 이름으로 본다. Task 는 없지만 branch·폴더가 이미 있는 제안은 남기고, 고른 뒤 5번에서 이름을 다시 묻는다. 남은 제안이 없으면 `<agent> suggested only work on branches that have a task: write what to do instead.` 를 보이고 멈춘다.
 5. **고르기**: `Suggestions of <agent>:` 아래 제안마다 `[<type>] <title>`, `  Why: <why>`, `  Evidence: <파일들>` 을 보이고, `Start which?` 에서 하나를 고른다. branch 목록은 건너뛰고 언제나 새 branch 다. 제안의 type 과 이름으로 위 "새 branch" 절의 규칙대로 branch 를 정한다 (feature base 에서는 type 을 쓰지 않는다). 그 이름을 쓸 수 없으면 그 절의 이유를 보이고 이름을 묻는다.
-6. **summary**: 위 일곱 줄에 두 줄을 더한다. `Request:` 는 제안의 `title` 이다. 안내는 4 와 같이 붙는다.
+6. **summary**: 위 일곱 줄에 두 줄을 더한다. `Request:` 는 제안의 `title` 이다. 안내는 "이어서 시작하기" 의 4번과 같이 붙는다: 확인 화면에는 안내 이름 한 줄만 보이고, agent 에는 summary 뒤에 안내 전문을 보낸다.
 
    ```text
    Why: <why>

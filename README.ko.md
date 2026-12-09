@@ -135,7 +135,7 @@ uv run intermission --version
 
 1. Herdr space 를 고릅니다. 각 space 는 그 space 가 작업하는 workbranch project 와 함께 `[<project>] <space 이름>` 으로 나옵니다. project 밖의 space 는 `[-]` 로 나오고, 고르면 이유를 보이고 다시 묻습니다.
 2. 그 project 의 branch 를 고르거나 `(new branch)` 를 고릅니다. 목록의 제목에 project 와 고른 space 가 나옵니다. 새 branch 는 task type (Enter 를 누르면 `feat`) 과 이름을 묻고, workbranch 의 규칙대로 이름을 짓습니다. `main` 같은 base 에서는 `feat/login`, feature branch `feat/x` 에서는 `feat/x-login` 입니다.
-   started task 가 있는 branch 에는 `(task started)` 가 붙습니다. 그 branch 를 고르면 새 일을 시작하는 대신 그 task 를 이어서 시작합니다. branch 를 만들지 않고 새로 기록하지도 않습니다. agent 의 tab 을 닫았을 때나 같은 branch 에 agent 를 하나 더 붙일 때 씁니다. task 는 그 owner 만 이어서 시작할 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다.
+   started task 가 있는 branch 에는 `(task started)` 가 붙습니다. 그 branch 를 고르면 새 일을 시작하는 대신 그 task 를 이어서 시작합니다. branch 를 만들지 않고 새로 기록하지도 않습니다. agent 의 tab 을 닫았을 때나 같은 branch 에 agent 를 하나 더 붙일 때 씁니다. task 는 그 owner 만 이어서 시작할 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다. tidy 를 건너뛴 (skipped) task 도 이어서 시작하지 않습니다. `/complete-task` 로 끝냅니다.
 3. agent 를 고릅니다: claude, codex, grok.
 4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다. task 를 이어서 시작할 때는 입력한 글이 task 의 title 아래 `Note:` 줄로 덧붙고, 비워 둘 수 있습니다.
 5. summary 를 읽고 Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다. 이어서 시작하는 task 의 summary 는 `Action: resume_task` 로 시작하고 `Tabs:` 줄로 끝납니다. 그 branch 의 폴더에서 이미 일하는 tab 이 나오고, agent 가 일하는 중이면 `(working)` 이 붙어 agent 를 하나 더 붙이는지 볼 수 있습니다.

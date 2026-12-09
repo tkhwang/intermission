@@ -142,9 +142,10 @@ def _choose_branch(
     """Ask for the branch to start on, and return it and whether it is new.
 
     ``tasked`` holds the task of each branch that has one. A branch with a
-    completed task is refused with the reason, and so is a branch whose open
-    task, started or tidying, ``owner`` does not own. A branch whose open task
-    ``owner`` started is taken: its task is resumed.
+    completed task is refused with the reason, and so are a branch whose task
+    skipped tidying, which is completed with /complete-task, and a branch whose
+    open task, started or tidying, ``owner`` does not own. A branch whose
+    started or tidying task ``owner`` started is taken: its task is resumed.
     """
 
     def refused(name: str, task: TaskRecord | None) -> str | None:
@@ -152,6 +153,8 @@ def _choose_branch(
             return None
         if task.status == "completed":
             return f"{name} has a completed task: start new work on a new branch."
+        if task.status == "skipped":
+            return f"{name} skipped tidying: complete it with /complete-task."
         if task.owner != owner:
             return (
                 f"{name} is owned by {task.owner}, not {owner}: "
@@ -515,9 +518,9 @@ def _plan(
 def _still_open(start: Resume, tasks: Tasks) -> str | None:
     """Return why ``start`` cannot resume its task now, or None when it can.
 
-    A task that is not completed, started or tidying, can be resumed. The user
-    may take a while to confirm, and the task may be completed meanwhile, so
-    it is looked at again just before anything changes.
+    A started or tidying task can be resumed. The user may take a while to
+    confirm, and the task may be completed, or its tidying skipped, meanwhile,
+    so it is looked at again just before anything changes.
     """
     task = next(
         (
@@ -529,6 +532,8 @@ def _still_open(start: Resume, tasks: Tasks) -> str | None:
     )
     if task is None or task.status == "completed":
         return f"Task {start.key} is no longer started: nothing was resumed."
+    if task.status == "skipped":
+        return f"Task {start.key} skipped tidying: nothing was resumed."
     return None
 
 

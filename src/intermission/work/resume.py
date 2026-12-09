@@ -50,8 +50,8 @@ class Resume:
     def shown(self) -> str:
         """The summary as the user confirms it, naming the guide that goes along.
 
-        The command decides the guide: ``/start-task`` resumes any open task,
-        a tidying one too, with the guide of starting a task. Tidying is asked
+        The command decides the guide: ``/start-task`` resumes a started task,
+        and a tidying one too, with the guide of starting a task. Tidying is asked
         for with ``/start-tidy``.
         """
         return shown_with(self.summary, START_TASK)

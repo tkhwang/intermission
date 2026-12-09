@@ -3442,6 +3442,17 @@ def test_flow_asks_again_at_a_started_branch_someone_else_owns() -> None:
     assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
 
 
+def test_flow_asks_again_at_a_branch_whose_task_skipped_tidying() -> None:
+    world = World(records=[replace(FIX_B_TASK, status="skipped", tidy="skipped")])
+
+    console = world.flow("fix the login bug", "1", "2", "1", "1", "")
+
+    assert "fix/b skipped tidying: complete it with /complete-task." in (console.shown)
+    assert "Anything to add? (Enter skips) " not in console.shown
+    assert console.answers == []
+    assert world.calls == [OPEN_TAB, START_AGENT, RECORD, PROMPT]
+
+
 def test_flow_resumes_a_tidying_task_of_its_owner() -> None:
     world = World(records=[replace(FIX_B_TASK, status="tidying", tidy="tidied")])
 
@@ -3517,16 +3528,25 @@ def test_flow_stops_before_the_summary_when_the_tabs_cannot_be_found() -> None:
     assert world.calls == []
 
 
-def test_flow_does_not_resume_a_task_completed_while_the_user_confirmed() -> None:
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        pytest.param("completed", "is no longer started", id="completed"),
+        pytest.param("skipped", "skipped tidying", id="skipped"),
+    ],
+)
+def test_flow_does_not_resume_a_task_closed_while_the_user_confirmed(
+    status: str, reason: str
+) -> None:
     world = World(
-        records=[FIX_B_TASK], records_later=[replace(FIX_B_TASK, status="completed")]
+        records=[FIX_B_TASK], records_later=[replace(FIX_B_TASK, status=status)]
     )
 
     console = world.flow("more", "1", "2", "2", "")
 
     assert on_screen(resumed("more"), START_TASK) in console.shown
     assert console.shown[-1] == (
-        "Task intermission:fix/b is no longer started: nothing was resumed."
+        f"Task intermission:fix/b {reason}: nothing was resumed."
     )
     assert world.calls == []
 
