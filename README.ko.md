@@ -26,7 +26,7 @@ uv sync               # uv 가 필요합니다. Python 3.13 이 없으면 내려
 uv run intermission   # message 창이 열립니다. /help 로 명령을 봅니다
 ```
 
-> 초기 단계입니다. 지금은 `/start-task` 로 project 의 branch 에서 coding agent 를 시작하고 `/complete-task` 로 끝냅니다. 아래 "intermission 이 더하는 것" 의 tidy 단계와 다음 task 고르기는 계획이고, 작업하면서 만들어 갑니다. 자세한 것은 [사용법](#사용법) 에 있습니다.
+> 초기 단계입니다. 지금은 `/start-task` 로 project 의 branch 에서 coding agent 를 시작하고, `/start-tidy` 로 agent 에게 정리를 맡기고, `/complete-task` 로 정리할지 건너뛸지 고른 뒤 끝냅니다. 아래 "intermission 이 더하는 것" 의 다음 task 고르기는 계획이고, 작업하면서 만들어 갑니다. 자세한 것은 [사용법](#사용법) 에 있습니다.
 
 ## Reference
 
@@ -96,14 +96,14 @@ intermission 의 생각은 Kent Beck 의 2026 년 발표들에서 왔습니다.
 
 tidy 라는 이름은 Beck 의 책 *Tidy First?* 에서 왔습니다. 다만 intermission 의 tidy 는 Beck 의 tidying (작은 구조 변경) 보다 넓어서, 방금 만든 코드를 이해하는 일, 테스트, 구조, 배운 것을 문서에 남기는 일까지 담습니다.
 
-지금은 `start_task` 와 `complete_task` 가 있고, 그 사이의 tidy 단계와 다음 task 고르기는 아직 만들지 않았습니다.
+지금은 microscopic 부분을 만들었습니다. `start_task`, 그 사이의 tidy 단계 (`start_tidy`, 건너뛰면 `skip_tidy`), 정리를 따로 task 로 시작하는 `start_tidy_task`, `complete_task` 가 있습니다. 다음 task 고르기는 아직 만들지 않았습니다.
 
 ## 사용법
 
 ### 준비물
 
 - [uv](https://docs.astral.sh/uv/). Python 3.13 이 없으면 uv 가 내려받습니다.
-- `/start-task` 와 `/complete-task` 에 필요한 것:
+- `/start-task`, `/start-tidy`, `/complete-task` 에 필요한 것:
   - Herdr.app. `herdr-app` 과 `hc` 명령이 `PATH` 에 있어야 합니다. `intermission` 는 Herdr.app 의 terminal 에서 실행합니다.
   - [workbranch](https://github.com/tkhwang/workbranch). project 가 workbranch 에 등록되어 있어야 합니다.
   - git. 각 project 에 `user.email` 이 있어야 하고, 그 값이 task 의 owner 가 됩니다.
@@ -135,7 +135,7 @@ uv run intermission --version
 
 1. Herdr space 를 고릅니다. 각 space 는 그 space 가 작업하는 workbranch project 와 함께 `[<project>] <space 이름>` 으로 나옵니다. project 밖의 space 는 `[-]` 로 나오고, 고르면 이유를 보이고 다시 묻습니다.
 2. 그 project 의 branch 를 고르거나 `(new branch)` 를 고릅니다. 목록의 제목에 project 와 고른 space 가 나옵니다. 새 branch 는 task type (Enter 를 누르면 `feat`) 과 이름을 묻고, workbranch 의 규칙대로 이름을 짓습니다. `main` 같은 base 에서는 `feat/login`, feature branch `feat/x` 에서는 `feat/x-login` 입니다.
-   started task 가 있는 branch 에는 `(task started)` 가 붙습니다. 그 branch 를 고르면 새 일을 시작하는 대신 그 task 를 이어서 시작합니다. branch 를 만들지 않고 새로 기록하지도 않습니다. agent 의 tab 을 닫았을 때나 같은 branch 에 agent 를 하나 더 붙일 때 씁니다. task 는 그 owner 만 이어서 시작할 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다.
+   started task 가 있는 branch 에는 `(task started)` 가 붙습니다. 그 branch 를 고르면 새 일을 시작하는 대신 그 task 를 이어서 시작합니다. branch 를 만들지 않고 새로 기록하지도 않습니다. agent 의 tab 을 닫았을 때나 같은 branch 에 agent 를 하나 더 붙일 때 씁니다. task 는 그 owner 만 이어서 시작할 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다. tidy 를 건너뛴 (skipped) task 도 이어서 시작하지 않습니다. `/complete-task` 로 끝냅니다.
 3. agent 를 고릅니다: claude, codex, grok.
 4. 명령 뒤에 적지 않았다면 agent 가 할 일을 입력합니다. task 를 이어서 시작할 때는 입력한 글이 task 의 title 아래 `Note:` 줄로 덧붙고, 비워 둘 수 있습니다.
 5. summary 를 읽고 Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다. 이어서 시작하는 task 의 summary 는 `Action: resume_task` 로 시작하고 `Tabs:` 줄로 끝납니다. 그 branch 의 폴더에서 이미 일하는 tab 이 나오고, agent 가 일하는 중이면 `(working)` 이 붙어 agent 를 하나 더 붙이는지 볼 수 있습니다.
@@ -155,7 +155,17 @@ uv run intermission --version
 4. 일을 맡을 agent 를 고릅니다: claude, codex, grok 가운데 하나이고, 모든 일을 같은 agent 가 맡습니다.
 5. 일마다 `Why:`, `Evidence:`, `Details:` 줄이 붙은 summary 와 나중 일을 읽고 한 번에 확인합니다. agent 는 저마다 자기 summary 를 받고, 거기에는 나중 일도 들어 있습니다.
 
-그다음 intermission 은 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보냅니다. agent 가 시작하면서 질문에서 멈추면 intermission 이 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
+그다음 intermission 은 새 branch 라면 `workbranch add` 로 만들고, 그 space 에 tab 을 열어 branch 의 폴더에서 agent 를 띄우고, task 를 기록하고, summary 를 agent 의 첫 message 로 보내고, 그 뒤에 task 를 시작한다는 것 (tidy 라면 정리한다는 것) 의 의미를 담은 짧은 안내를 붙입니다. 안내는 Reference 의 Kent Beck 발표가 말하는 features 와 futures 를 따릅니다: 요청한 것을 만들되 futures 를 되도록 적게 쓰고, 정리할 때는 동작을 바꾸지 않고 futures 를 되찾습니다. 확인 화면에는 안내 이름 한 줄만 보입니다. agent 가 시작하면서 질문에서 멈추면 intermission 이 그 화면을 보여 주고, 동의하면 Enter 를 눌러 줍니다.
+
+### `/start-tidy`
+
+`/start-tidy` 는 고른 branch 에 coding agent 를 새로 붙여 정리 (tidy) 를 맡깁니다. 그 branch 에 열린 내 task 가 있으면 그 task 의 정리로, 없으면 (새 branch 포함) 처음부터 정리 중인 새 task 로 기록합니다. 이번 변경과 다음 변경을 쉽게 만드는 일 (코드 이해, 테스트, 구조, 문서) 입니다.
+
+```text
+> /start-tidy 로그인 모듈의 이름들
+```
+
+`/start-task` 와 같은 순서와 화면으로 묻습니다. space, branch 또는 `(new branch)`, agent, 어디를 정리할지 (명령 뒤에 쓰지 않았으면), 그리고 확인할 summary 입니다. 내가 owner 인 열린 task 가 있는 branch 는 그 task 를 정리합니다. task 가 없는 branch 나 새 branch 는 처음부터 tidying 인 새 task 로 시작하므로, `/start-task` 로 시작하지 않은 branch 도 정리할 수 있습니다. 그다음 intermission 은 새 branch 를 골랐으면 만들고, task 폴더에서 agent 가 일하는 tab 을 열고, 정리를 기록하고, summary 를 agent 에게 보냅니다. 폴더에서 이미 일하던 tab 은 그대로 둡니다. task 는 열린 채로 남으니, 정리가 끝나면 `/complete-task` 로 끝냅니다.
 
 ### `/complete-task`
 
@@ -165,10 +175,15 @@ uv run intermission --version
 > /complete-task
 ```
 
-1. started task 가운데 하나를 고릅니다.
-2. summary 를 읽습니다. task, 그 폴더, 그 폴더에서 일하는 Herdr tab 이 나옵니다 (agent 가 아직 일하는 중인 tab 에는 표시가 붙습니다). Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다.
+1. 열린 task 가운데 하나를 고릅니다. tidying 이나 skipped 인 task 에는 표시가 붙습니다.
+2. 아직 `started` 인 task 는 먼저 `Tidy up so the next change is easier?` 를 묻습니다. tidy 가 먼저라 Enter 는 정리입니다.
+   - **tidy** 는 `/start-tidy` 처럼 이어 갑니다. space 는 task 의 project 것만 고를 수 있고 branch 는 묻지 않습니다. task 는 열린 채로 남으니, 정리가 끝나면 다시 끝냅니다.
+   - **skip** 은 summary 로 넘어가, 이번에는 정리하지 않고 task 를 끝냅니다.
 
-그다음 intermission 은 task 를 completed 로 기록하고 그 tab 들을 닫습니다. intermission 이 도는 tab 은 닫지 않고, 닫지 못한 tab 은 이유와 함께 보여 줍니다. 어느 경우든 task 는 끝납니다. task 폴더와 branch 는 남습니다. task 는 그 owner 만 끝낼 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다. 새 일은 새 branch 로 시작합니다.
+   tidying 이나 skipped 인 task 는 다시 묻지 않습니다. 둘 중 하나를 고르지 않고는 task 를 끝낼 수 없습니다.
+3. summary 를 읽습니다. task, 그 폴더, 그 폴더에서 일하는 Herdr tab 이 나옵니다 (agent 가 아직 일하는 중인 tab 에는 표시가 붙습니다). Yes 로 확인합니다 (No 나 Esc 는 취소). 이때까지는 아무것도 바꾸지 않습니다.
+
+그다음 intermission 은 skip 을 골랐으면 그것을 기록하고, task 를 completed 로 기록하고, 그 tab 들을 닫습니다. skip 만 기록되고 task 가 끝나지 않으면 task 는 skipped 로 남고 tab 도 그대로 둡니다. intermission 이 도는 tab 은 닫지 않고, 닫지 못한 tab 은 이유와 함께 보여 줍니다. 어느 경우든 task 는 끝납니다. task 폴더와 branch 는 남습니다. task 는 그 owner 만 끝낼 수 있고, 끝낸 branch 로는 다시 시작할 수 없습니다. 새 일은 새 branch 로 시작합니다.
 
 intermission 은 task 를 SQLite 파일 `~/.config/intermission/intermission.db` 에 기록합니다. 다른 파일을 쓰려면 `INTERMISSION_DB` 를 지정합니다. 이전 버전의 intermission 이 만든 DB 는 쓸 수 없습니다. intermission 은 그 사실을 알리고 DB 를 건드리지 않습니다. 지우거나 `INTERMISSION_DB` 로 다른 파일을 지정하면 새로 시작합니다.
 
@@ -178,11 +193,11 @@ intermission 은 task 를 SQLite 파일 `~/.config/intermission/intermission.db`
 
 ## Ontology
 
-intermission 은 다루는 대상을 ontology 로 적습니다. object type, 그것을 바꾸는 action, 각 action 을 실행할 수 있는 role 로 이루어집니다. 정의는 [`src/intermission/ontology/ontology.yaml`](src/intermission/ontology/ontology.yaml) 파일 하나입니다. 지금은 object type `Task` 하나와 action `start_task`, `complete_task` 둘이 있습니다.
+intermission 은 다루는 대상을 ontology 로 적습니다. object type, 그것을 바꾸는 action, 각 action 을 실행할 수 있는 role 로 이루어집니다. 정의는 [`src/intermission/ontology/ontology.yaml`](src/intermission/ontology/ontology.yaml) 파일 하나입니다. 지금은 object type `Task` 하나와 action `start_task`, `start_tidy_task`, `start_tidy`, `skip_tidy`, `complete_task` 다섯이 있습니다. task 는 tidying 이나 skipped 일 때만 끝낼 수 있습니다.
 
 ontology 를 실행하는 엔진은 [nano-onto](https://github.com/JayLZhou/nano-ontology) 입니다. PyPI 에 없어서 소스를 이 저장소의 [`src/intermission/_vendor/`](src/intermission/_vendor/README.md) 에 넣어 두었고, upstream 의 어느 commit 에서 가져왔는지와 우리가 고친 것을 함께 기록합니다. nano-onto 는 MIT license 입니다. license 는 `src/intermission/_vendor/nano_onto.LICENSE` 에 있습니다.
 
-`/start-task` 는 action `start_task` 를 실행해 task 를 기록하고, `/complete-task` 는 `complete_task` 로 끝냅니다. ontology 를 직접 해 보려면 엔진의 명령줄을 실행합니다. 명령은 bash, zsh 같은 POSIX shell 기준입니다.
+`/start-task` 는 action `start_task` 를 실행해 task 를 기록하고, `/start-tidy` 는 `start_tidy` 로 정리를 기록하거나 `start_tidy_task` 로 정리 task 를 새로 시작하고, `/complete-task` 는 정리를 건너뛰면 `skip_tidy` 를 거쳐 `complete_task` 로 끝냅니다. ontology 를 직접 해 보려면 엔진의 명령줄을 실행합니다. 명령은 bash, zsh 같은 POSIX shell 기준입니다.
 
 ```sh
 export NANO_ONTO_SCHEMA=src/intermission/ontology/ontology.yaml

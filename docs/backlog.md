@@ -24,6 +24,9 @@
 - Task 사이의 순서를 ontology 에 기록하고, 앞선 Task 가 끝나면 다음 일 (나중 일) 을 시작하도록 제안하기 — 나중 일은 summary 에만 있고 intermission 이 기억하지 않는다 · from: WORK007
 - codex 와 대화로 정하기 — codex 0.174.0 은 사용자의 MCP 서버·hook 을 끌 수 없어 (`-c mcp_servers={}`·`-p` 는 합쳐질 뿐) 읽기 전용을 보장할 수 없다. 사용자 설정을 건너뛰는 옵션이나 인증만 넘긴 임시 `CODEX_HOME` 이 되면 `Codex.plan` 을 더한다 · from: WORK007
 - 실제 화면에서 `Shape an idea` → claude 와 interactive 로 대화해 두 일을 시작하고, 확인 화면·첫 메시지·한국어 설정의 대화를 확인하기 — 읽기 전용은 headless 로만, 나머지 흐름은 가짜 claude 의 e2e 로만 확인했다 · from: WORK007
+- tidy 후보를 diff 에서 agent 가 제안하기 — 지금은 사람이 `/start-tidy` 의 요청으로 어디를 정리할지 정한다 · from: WORK008
+- feature 와 tidy 의 균형으로 다음 task 고르기와 futures 지표 (macroscopic) — 다음 task 를 고를 때 정리가 밀렸는지 알 수 없다 · from: WORK008
+- tab 이름 함수 두 개 (`complete_task._label` 의 `(intermission, stays open)`, `resume.tab_label` 의 `(intermission)`) 를 하나로 모으기 — 같은 tab 이 화면마다 다르게 보인다 (`src/intermission/work/complete_task.py`, `resume.py`) · from: WORK008
 
 ## CORE
 - 여러 줄 입력 (Shift+Enter 등) — 긴 할 일을 한 줄로만 쓸 수 있다 · from: CORE002

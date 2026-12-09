@@ -1,15 +1,15 @@
-"""Starting and completing work: the /start-task and /complete-task commands.
+"""Starting, tidying and completing work: /start-task, /start-tidy, /complete-task.
 
-``start_task`` and ``complete_task`` hold the flows. This module runs them on
-the real tools: herdr for the spaces and tabs of the agents, workbranch for the
-branches they work on, git for who owns the work, the intermission database for the
-record of the tasks, and the coding agents that suggest work to start or
-shape an idea with the user, told the backlog files of the repositories and
-asked in the answer language of the settings.
+``start_task``, ``start_tidy`` and ``complete_task`` hold the flows. This
+module runs them on the real tools: herdr for the spaces and tabs of the
+agents, workbranch for the branches they work on, git for who owns the work,
+the intermission database for the record of the tasks, and the coding agents
+that suggest work to start or shape an idea with the user, told the backlog
+files of the repositories and asked in the answer language of the settings.
 """
 
 from intermission.settings import load
-from intermission.work import complete_task, start_task
+from intermission.work import complete_task, start_task, start_tidy
 from intermission.work.advisor_set import AdvisorSet
 from intermission.work.backlog_files import BacklogFiles
 from intermission.work.claude import Claude
@@ -20,7 +20,13 @@ from intermission.work.herdr import Herdr
 from intermission.work.tasks import TaskDatabase
 from intermission.work.workbranch import TASK_TYPES, Workbranch
 
-__all__ = ["Cancelled", "Console", "run_complete_task", "run_start_task"]
+__all__ = [
+    "Cancelled",
+    "Console",
+    "run_complete_task",
+    "run_start_task",
+    "run_start_tidy",
+]
 
 
 def run_start_task(request: str, console: Console) -> None:
@@ -50,6 +56,18 @@ def run_start_task(request: str, console: Console) -> None:
             planners={"claude": claude},
         ),
         backlogs=BacklogFiles(),
+    )
+
+
+def run_start_tidy(request: str, console: Console) -> None:
+    """Run /start-tidy for ``request``, the text typed after the command."""
+    start_tidy.run(
+        request,
+        console,
+        spaces=Herdr(),
+        projects=Workbranch(),
+        accounts=Git(),
+        tasks=TaskDatabase(),
     )
 
 

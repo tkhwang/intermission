@@ -1,9 +1,14 @@
-"""The /complete-task flow: choose a started task, confirm it, then complete it.
+"""The /complete-task flow: choose an open task, tidy or skip, then complete it.
 
-Choosing changes nothing. Once the user has confirmed, the task is recorded as
-completed, and then the tabs that work in its task folder are closed. The record
-comes first: a tab that cannot be closed leaves the task completed, and the
-user closes that tab.
+A task is completed only once it was tidied or its tidying was skipped. A task
+whose feature is still being built (started) asks first whether to tidy up so
+the next change is easier: tidying, the first choice, goes on as /start-tidy
+does and leaves the task open; skipping goes on to the completion.
+
+Choosing changes nothing. Once the user has confirmed, a skip is recorded, the
+task is recorded as completed, and then the tabs that work in its task folder
+are closed. The records come first: a tab that cannot be closed leaves the task
+completed, and the user closes that tab.
 """
 
 from dataclasses import dataclass
@@ -25,23 +30,38 @@ from intermission.work.flow import (
     good,
     info,
 )
+from intermission.work.start_tidy import ask_tidy, begin_tidy
+from intermission.work.tidy import Tidy
+
+# The question a started task asks before it can be completed, and its choices:
+# tidying first, so that Enter on the screen tidies.
+TIDY_QUESTION = "Tidy up so the next change is easier? (tidy)"
+TIDY_CHOICES = (
+    "tidy  Have an agent tidy it now; the task stays open.",
+    "skip  Complete it without tidying this time.",
+)
+TIDY, SKIP = range(len(TIDY_CHOICES))
 
 
 @dataclass(frozen=True)
 class Completion:
-    """What the user chose to complete, who completes it, and the tabs to close."""
+    """What the user chose to complete, who completes it, and the tabs to close.
+
+    ``skip`` says that tidying the task is skipped first.
+    """
 
     task: TaskRecord
     owner: str
     folder: Path | None
     tabs: tuple[FoundTab, ...]
+    skip: bool = False
 
     @property
     def summary(self) -> str:
         """What is completed, as the user confirms it."""
         return "\n".join(
             [
-                "Action: complete_task",
+                f"Action: {'skip_tidy, ' if self.skip else ''}complete_task",
                 f"Object: Task {self.task.key}",
                 f"Request: {self.task.title}",
                 f"Agent: {self.task.agent}",
@@ -49,6 +69,12 @@ class Completion:
                 f"Tabs: {', '.join(map(_label, self.tabs)) or 'none'}",
             ]
         )
+
+
+def _task_label(task: TaskRecord) -> str:
+    """Name an open task in the list, with its status once it is past started."""
+    label = f"{task.key} — {task.title}"
+    return label if task.status == "started" else f"{label} ({task.status})"
 
 
 def _label(tab: FoundTab) -> str:
@@ -66,21 +92,24 @@ def _plan(
     projects: Projects,
     accounts: Accounts,
     tasks: Tasks,
-) -> Completion:
+) -> Completion | Tidy:
     """Ask which task to complete, show the summary, and return it once confirmed.
 
-    Nothing is changed here. Raises ``Cancelled`` when the user leaves a
-    question or refuses the summary, and ``Failed`` when the task cannot be
-    completed as things are: the user does not own it, for one.
+    A started task first asks whether to tidy it or skip tidying: tidying asks
+    on as /start-tidy does and returns the tidying confirmed in place of the
+    completion, and skipping goes on to the summary. Nothing is changed here.
+    Raises ``Cancelled`` when the user leaves a question or refuses the
+    summary, and ``Failed`` when the task cannot be completed as things are:
+    the user does not own it, for one.
     """
     reason = spaces.unavailable() or projects.unavailable()
     if reason:
         raise Failed(reason)
-    started = tasks.open_tasks()
-    if not started:
-        raise Failed("No task is started.")
-    labels = [f"{task.key} — {task.title}" for task in started]
-    task = started[choose(console, "Started tasks:", labels)]
+    found = tasks.open_tasks()
+    if not found:
+        raise Failed("No task is open.")
+    labels = [_task_label(task) for task in found]
+    task = found[choose(console, "Open tasks:", labels)]
     project = projects.project_named(task.project)
     if project is None:
         raise Failed(
@@ -97,12 +126,17 @@ def _plan(
             f"Task {task.key} is owned by {task.owner}, not {owner}: "
             "only its owner completes it."
         )
+    skip = False
+    if task.status == "started":
+        if choose(console, TIDY_QUESTION, TIDY_CHOICES) == TIDY:
+            return ask_tidy("", console, spaces, projects, accounts, tasks, task)
+        skip = True
     folder = next(
         (branch.folder for branch in project.branches if branch.name == task.branch),
         None,
     )
     tabs = tuple(spaces.tabs_in(folder)) if folder is not None else ()
-    completion = Completion(task, owner, folder, tabs)
+    completion = Completion(task, owner, folder, tabs, skip)
     console.show(completion.summary)
     if not confirm(console, "Complete?"):
         raise Cancelled
@@ -129,27 +163,37 @@ def run(
     accounts: Accounts,
     tasks: Tasks,
 ) -> None:
-    """Complete a started task that the user chooses from the list.
+    """Complete an open task that the user chooses from the list.
 
     ``request``, the text typed after the command, is not used: the task is
-    always chosen from the list. Until the user confirms nothing is changed:
-    leaving a question shows ``Cancelled.`` and anything that stands in the
-    way is shown as a reason on one line.
+    always chosen from the list. A started task asks first whether to tidy it:
+    tidying goes on as /start-tidy does, in a space of the task's project, and
+    the task stays open. Until the user confirms nothing is changed: leaving a
+    question shows ``Cancelled.`` and anything that stands in the way is shown
+    as a reason on one line.
 
-    Then the task is recorded as completed and its tabs are closed, except the
-    tab intermission runs in and a tab that no longer works only in the task folder.
-    A tab that does not close is shown with the reason.
+    Then a skip is recorded, the task is recorded as completed and its tabs are
+    closed, except the tab intermission runs in and a tab that no longer works
+    only in the task folder. A tab that does not close is shown with the
+    reason. A task whose skip was recorded but that was not completed stays
+    skipped, and its tabs stay open.
     """
     del request
     try:
-        completion = _plan(console, spaces, projects, accounts, tasks)
+        chosen = _plan(console, spaces, projects, accounts, tasks)
     except Cancelled:
         bad(console, "Cancelled.")
         return
     except Failed as failed:
         bad(console, str(failed))
         return
+    if isinstance(chosen, Tidy):
+        begin_tidy(chosen, console, spaces, projects, tasks)
+        return
+    completion = chosen
     try:
+        if completion.skip:
+            tasks.skip_tidy(completion.task, completion.owner)
         tasks.complete(completion.task, completion.owner)
     except Failed as failed:
         bad(console, f"The task was not completed: {failed}")

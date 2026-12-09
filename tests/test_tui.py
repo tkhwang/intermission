@@ -219,6 +219,7 @@ def test_the_list_of_the_window_offers_settings() -> None:
 
     assert [entry.name for entry in matches(entries, "/s")] == [
         "/start-task",
+        "/start-tidy",
         "/settings",
     ]
 

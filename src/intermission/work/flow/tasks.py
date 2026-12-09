@@ -22,6 +22,16 @@ class Tasks(Protocol):
         """
         ...
 
+    def start_tidy_task(
+        self, project: str, branch: str, agent: str, title: str, owner: str
+    ) -> None:
+        """Record that ``owner`` started ``branch`` of ``project`` by tidying it.
+
+        ``title`` says where to tidy. Raises ``Failed`` when the task is not
+        recorded: the branch already has a task, for one.
+        """
+        ...
+
     def records_of(self, project: str) -> Sequence[TaskRecord]:
         """Return the tasks of ``project``, started and completed, by their keys.
 
@@ -30,9 +40,23 @@ class Tasks(Protocol):
         ...
 
     def open_tasks(self) -> Sequence[TaskRecord]:
-        """Return the tasks that are started and not completed, by their keys.
+        """Return the tasks that are not completed yet, by their keys.
 
         Raises ``Failed`` when the record cannot be used.
+        """
+        ...
+
+    def start_tidy(self, task: TaskRecord, owner: str) -> None:
+        """Record that ``owner`` began tidying ``task``.
+
+        Raises ``Failed`` with the reason when it is not recorded.
+        """
+        ...
+
+    def skip_tidy(self, task: TaskRecord, owner: str) -> None:
+        """Record that ``owner`` skipped tidying ``task``.
+
+        Raises ``Failed`` with the reason when it is not recorded.
         """
         ...
 

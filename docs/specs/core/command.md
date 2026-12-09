@@ -8,7 +8,7 @@
 |---|---|---|
 | `intermission` | message 창을 연다 (아래) | 0 |
 | `intermission --version` | stdout 에 `intermission <버전>` 한 줄을 낸다 | 0 |
-| `intermission --help` | message 창 설명, 명령 다섯 (`/start-task`, `/complete-task`, `/settings`, `/help`, `/exit`) 과 한 줄 설명, 끝내는 키 (`Ctrl+D`, `Ctrl+Z` 뒤 Enter, `Ctrl+C`) 를 보여 준다 | 0 |
+| `intermission --help` | message 창 설명, 명령 여섯 (`/start-task`, `/start-tidy`, `/complete-task`, `/settings`, `/help`, `/exit`) 과 한 줄 설명, 끝내는 키 (`Ctrl+D`, `Ctrl+Z` 뒤 Enter, `Ctrl+C`) 를 보여 준다 | 0 |
 | 모르는 인자 | stderr 에 사용법을 내고 stdout 은 비운다 | 2 |
 
 버전은 `pyproject.toml` 의 `version` 한 곳에서 나온다. `intermission.__version__` 은 설치된 패키지 정보에서 읽는다.
@@ -16,7 +16,7 @@
 ## message 창
 
 - prompt `> ` 를 보이고 한 줄에 message 하나를 읽기를 반복한다. 앞뒤 공백은 뗀다.
-- 명령은 다섯이다. action 을 실행하는 명령은 ontology 의 action 이름에서 `_` 를 `-` 로 바꾼 이름이다: `/start-task` (`docs/specs/work/start-task.md`), `/complete-task` (`docs/specs/work/complete-task.md`). message 창 자체의 명령은 `/settings` (설정을 보고 바꾼다, `docs/specs/core/settings.md`), `/help` (`--help` 의 설명 본문을 보인다), `/exit` (message 창을 종료 코드 0 으로 끝낸다) 다. 셋 다 이름 뒤의 글은 쓰지 않는다.
+- 명령은 여섯이다. action 을 실행하는 명령은 ontology 의 action 이름에서 `_` 를 `-` 로 바꾼 이름이다: `/start-task` (`docs/specs/work/start-task.md`), `/start-tidy` (`docs/specs/work/start-tidy.md`), `/complete-task` (`docs/specs/work/complete-task.md`). message 창 자체의 명령은 `/settings` (설정을 보고 바꾼다, `docs/specs/core/settings.md`), `/help` (`--help` 의 설명 본문을 보인다), `/exit` (message 창을 종료 코드 0 으로 끝낸다) 다. 셋 다 이름 뒤의 글은 쓰지 않는다.
 - 명령은 대소문자를 구별하고, 이름 뒤의 글은 앞뒤 공백을 떼어 명령에 넘긴다.
 - 명령의 이름과 한 줄 설명은 `src/intermission/cli.py` 의 명령 표 (`Command`) 한 곳에 있다. `--help`, `/help`, 안내 줄, `/` 목록이 모두 이 표에서 나온다.
 - 명령이 아닌 message 에는 `"<받은 글>" is not a command.` 뒤에 쓸 수 있는 명령과 끝내는 키를 붙인 한 줄을, `/` 로 시작하는 모르는 명령에는 `Unknown command "<이름>".` 으로 시작하는 한 줄을 보인다. 아무것도 바꾸지 않고 DB 도 만들지 않는다.

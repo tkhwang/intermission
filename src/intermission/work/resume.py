@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from intermission.work.flow import Branch, FoundTab, Space, TaskRecord
+from intermission.work.guides import START_TASK, sent_with, shown_with
 
 
 @dataclass(frozen=True)
@@ -41,12 +42,27 @@ class Resume:
             f"Branch: {self.branch.name}",
             f"Agent: {self.agent}",
             f"Folder: {self.branch.folder}",
-            f"Tabs: {', '.join(map(_label, self.tabs)) or 'none'}",
+            f"Tabs: {', '.join(map(tab_label, self.tabs)) or 'none'}",
         ]
         return "\n".join(lines)
 
+    @property
+    def shown(self) -> str:
+        """The summary as the user confirms it, naming the guide that goes along.
 
-def _label(tab: FoundTab) -> str:
+        The command decides the guide: ``/start-task`` resumes a started task,
+        and a tidying one too, with the guide of starting a task. Tidying is asked
+        for with ``/start-tidy``.
+        """
+        return shown_with(self.summary, START_TASK)
+
+    @property
+    def message(self) -> str:
+        """What the agent gets first: the summary, then the guide of its work."""
+        return sent_with(self.summary, START_TASK)
+
+
+def tab_label(tab: FoundTab) -> str:
     """Name a tab in the summary, with what the user should know about it."""
     if tab.own:
         return f"{tab.name} in {tab.space} (intermission)"
